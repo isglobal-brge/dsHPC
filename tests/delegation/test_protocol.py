@@ -102,11 +102,17 @@ class ProtocolTests(unittest.TestCase):
                 child.kill()
                 child.communicate()
         receipt = d.read_json(worker_dir / "receipt.json")
+        self.assertNotIn(b"result.json", d.canonical(receipt))
+        self.assertNotIn(b"result.json", b"".join(p.read_bytes() for p in (worker_dir / "output").iterdir()))
         result = self.broker.accept_result(self.context["attempt_id"], receipt, worker_dir / "output", self.root / "accepted")
         self.assertEqual(d.read_json(Path(result["output_dir"]) / "result.json"), {"sum": 10100})
         with self.assertRaises(d.Denied):
             self.broker.accept_result(self.context["attempt_id"], receipt, worker_dir / "output", self.root / "again")
         self.assertEqual(list(worker_dir.glob("SIMULATED-PLAINTEXT-*")), [])
+        self.assertEqual(self.broker.db.execute("SELECT length(keys) FROM attempts WHERE attempt_id=?", (self.context["attempt_id"],)).fetchone()[0], 0)
+        self.assertTrue(self.broker.acknowledge(self.context["attempt_id"], result["receipt_hash"])["acknowledged"])
+        with self.assertRaises(d.Denied):
+            self.broker.acknowledge(self.context["attempt_id"], "f" * 64)
 
     def test_trusted_external_worker_end_to_end(self):
         policy = dict(mode="trusted", supervisor_public_key=d.public(self.worker))
@@ -170,7 +176,7 @@ class ProtocolTests(unittest.TestCase):
             path.write_bytes(data)
             with self.assertRaises(Exception):
                 d.decrypt_file(path, self.root / "plaintext", session.keys[32:],
-                    d.artifact_context(self.context, "result.json", "output"), 1024)
+                    d.artifact_context(self.context, "output_0000.enc", "output"), 1024)
             self.assertFalse((self.root / "plaintext").exists())
             self.assertEqual(list(self.root.glob(".decrypt-*")), [])
 
@@ -232,6 +238,15 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(d.Denied):
             session.decrypt_inputs(self.root / "bundle", self.root / "plaintext", 1024**2)
         self.assertFalse((self.root / "plaintext").exists())
+
+    def test_broker_pending_quota_is_finite(self):
+        self.policy["max_pending_jobs"] = 1
+        self.context["policy_digest"] = d.digest(self.policy)
+        self.stage()
+        other = dict(self.context, job_id="job_other", attempt_id=uuid.uuid4().hex, nonce=uuid.uuid4().hex)
+        with self.assertRaisesRegex(d.Denied, "broker_queue_limit"):
+            self.stage(other, self.root / "over-quota")
+        self.assertFalse((self.root / "over-quota").exists())
 
     def test_private_key_permissions_and_json_duplicate_keys(self):
         path = self.root / "key.pem"

@@ -215,18 +215,20 @@ def open_artifact(root, name):
         os.close(fd)
 
 
-def hash_stream(stream):
+def hash_stream(stream, max_bytes=2**40):
     value = hashlib.sha256()
     size = 0
     for block in iter(lambda: stream.read(CHUNK), b""):
         size += len(block)
+        require(size <= max_bytes, "artifact_size_limit")
         value.update(block)
     return value.hexdigest(), size
 
 
-def file_record(root, name):
+def file_record(root, name, max_bytes=2**40):
     with open_artifact(root, name) as (stream, info):
-        value, size = hash_stream(stream)
+        require(info.st_size <= max_bytes, "artifact_size_limit")
+        value, size = hash_stream(stream, max_bytes)
         require(size == info.st_size, "artifact_changed")
         return dict(name=name, sha256=value, size=size)
 
@@ -242,7 +244,7 @@ def tree_records(root, budget):
         for name in sorted(files):
             require(len(records) < budget["max_files"], "output_file_limit")
             relative = (Path(current) / name).relative_to(root).as_posix()
-            record = file_record(root, relative)
+            record = file_record(root, relative, budget["max_output_bytes"] - total)
             total += record["size"]
             require(total <= budget["max_output_bytes"], "output_size_limit")
             records.append(record)
@@ -325,6 +327,8 @@ def decrypt_file(source, destination, key, context, max_bytes):
             os.fsync(out.fileno())
         os.replace(temp, destination)
     finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
         Path(temp).unlink(missing_ok=True)
 
 
@@ -439,6 +443,7 @@ class GoogleConfidentialSpaceVerifier(Verifier):
                     type(claim.get("tcb_evaluation_data_number")) is int and
                     claim["tcb_evaluation_data_number"] >= policy["minimum_tcb_evaluation_data_number"]
                     and isinstance(claim.get("gcp_attester_tcb_date"), str)
+                    and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", claim["gcp_attester_tcb_date"])
                     and claim["gcp_attester_tcb_date"] >= policy["minimum_tcb_date"], "jwt_tcb_policy")
         require(not policy.get("require_gpu", False), "gpu_attestation_not_implemented")
         return {"verifier": self.name, "hardware": True, "image_digest": policy["image_digest"],
@@ -475,6 +480,21 @@ def check_policy(policy):
         require(not (policy.get("production", True) and policy["verifier"] == "simulated"),
                 "simulated_refused_in_production")
         require(not policy.get("require_gpu", False), "gpu_attestation_not_implemented")
+        if policy["verifier"] == "google-confidential-space-tdx":
+            require(isinstance(policy.get("audience"), str) and 1 <= len(policy["audience"]) <= 512,
+                    "policy_audience")
+            require(isinstance(policy.get("approved_args"), list) and len(policy["approved_args"]) > 0
+                    and all(isinstance(arg, str) for arg in policy["approved_args"]), "policy_args")
+            require(isinstance(policy.get("approved_env"), dict), "policy_environment")
+            require(isinstance(policy.get("approved_swversion"), list) and len(policy["approved_swversion"]) == 1
+                    and re.fullmatch(r"[0-9]{6}", policy["approved_swversion"][0]), "policy_os_version")
+            require(isinstance(policy.get("approved_service_accounts"), list)
+                    and len(policy["approved_service_accounts"]) > 0
+                    and all(isinstance(account, str) for account in policy["approved_service_accounts"]), "policy_identity")
+            require(type(policy.get("minimum_tcb_evaluation_data_number")) is int
+                    and policy["minimum_tcb_evaluation_data_number"] > 0, "policy_tcb_number")
+            require(isinstance(policy.get("minimum_tcb_date"), str) and
+                    re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", policy["minimum_tcb_date"]), "policy_tcb_date")
     return policy
 
 
@@ -559,7 +579,8 @@ class Broker:
             wrapped = nonce + AESGCM(self.wrapping_key).encrypt(nonce, keys, canonical(context))
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
-                count = self.db.execute("SELECT count(*) FROM attempts WHERE status != 'accepted'").fetchone()[0]
+                pending = self.db.execute("SELECT context FROM attempts WHERE status != 'accepted'").fetchall()
+                count = sum(json_load(row[0])["expires_at"] > time.time() for row in pending)
                 require(count < limits(self.policy)["max_pending_jobs"], "broker_queue_limit")
                 previous = self.db.execute("SELECT max(attempt) FROM attempts WHERE job=? AND step=?",
                                            (context["job_id"], context["step_index"])).fetchone()[0]
@@ -614,13 +635,23 @@ class Broker:
         return verify_result(receipt, context, row[3], output_dir, destination,
                              limits(self.policy), self._keys(context, row)[32:])
 
+    def acknowledge(self, attempt_id, receipt_hash):
+        require(isinstance(receipt_hash, str) and HEX.fullmatch(receipt_hash), "receipt_hash")
+        with self.db:
+            row = self.db.execute("SELECT status,receipt_hash FROM attempts WHERE attempt_id=?", (attempt_id,)).fetchone()
+            require(row is not None and row[0] in ("released", "accepted"), "completion_state")
+            require(row[0] != "accepted" or row[1] == receipt_hash, "acknowledgment_mismatch")
+            self.db.execute("UPDATE attempts SET status='accepted',receipt_hash=?,keys=? WHERE attempt_id=?",
+                            (receipt_hash, b"", attempt_id))
+        return {"acknowledged": True}
+
     def accept_result(self, attempt_id, receipt, output_dir, destination):
         """Standalone acceptance. dsHPC R uses its own registration transaction instead."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             result = self.verify_result(attempt_id, receipt, output_dir, destination)
-            self.db.execute("UPDATE attempts SET status='accepted',receipt_hash=? WHERE attempt_id=?",
-                            (result["receipt_hash"], attempt_id))
+            self.db.execute("UPDATE attempts SET status='accepted',receipt_hash=?,keys=? WHERE attempt_id=?",
+                            (result["receipt_hash"], b"", attempt_id))
         return result
 
 
@@ -685,10 +716,19 @@ class SupervisorSession:
         for index, record in enumerate(records):
             opaque = "output_%04d.enc" % index
             encrypt_file(Path(plaintext_dir) / record["name"], output / opaque, self.keys[32:],
-                         artifact_context(self.context, record["name"], "output"))
-            cipher_record = file_record(output, opaque)
-            record.update(object=opaque, ciphertext_sha256=cipher_record["sha256"], ciphertext_size=cipher_record["size"])
-        return sign(dict(context=self.context, status="success", outputs=records), self.signer)
+                         artifact_context(self.context, opaque, "output"))
+            record["object"] = opaque
+        # Names, schemas and plaintext hashes can themselves identify data. Seal
+        # the detailed manifest; sign only its ciphertext and opaque blob hashes.
+        import io
+        manifest = canonical({"outputs": records})
+        require(len(manifest) <= MAX_JSON, "output_manifest_size")
+        encrypt_stream(io.BytesIO(manifest), len(manifest), output / "manifest.enc", self.keys[32:],
+                       artifact_context(self.context, "manifest", "output"))
+        ciphertexts = tree_records(output, dict(budget, max_files=budget["max_files"] + 1,
+            max_output_bytes=budget["max_output_bytes"] + MAX_JSON + (len(records)+1)*65536))
+        return sign(dict(context=self.context, status="success", outputs=ciphertexts,
+                         sealed_manifest="manifest.enc"), self.signer)
 
 
 def trusted_result(request, controller_public, signer, output_dir, budget):
@@ -700,31 +740,28 @@ def trusted_result(request, controller_public, signer, output_dir, budget):
 def verify_result(receipt, expected_context, signer_public, output_dir, destination, budget, output_key=None):
     validate_context(expected_context)
     payload = verify_signed(receipt, signer_public)
-    require(set(payload) == {"context", "status", "outputs"} and payload["context"] == expected_context
+    encrypted = expected_context["mode"] == "confidential"
+    fields = {"context", "status", "outputs"} | ({"sealed_manifest"} if encrypted else set())
+    require(set(payload) == fields and payload["context"] == expected_context
             and payload["status"] == "success", "completion_context")
+    if encrypted:
+        require(output_key is not None, "output_mode")
+        return verify_confidential_result(receipt, payload, expected_context, output_dir,
+                                          destination, budget, output_key)
+    require(output_key is None, "output_mode")
     records = payload["outputs"]
     require(isinstance(records, list) and len(records) <= budget["max_files"], "output_count")
-    encrypted = expected_context["mode"] == "confidential"
-    require(encrypted == (output_key is not None), "output_mode")
-    names, total, expected_files = set(), 0, set()
+    names, total = set(), 0
     for record in records:
-        required = {"name", "sha256", "size"}
-        if encrypted:
-            required |= {"object", "ciphertext_sha256", "ciphertext_size"}
-        require(isinstance(record, dict) and set(record) == required, "output_record")
+        require(isinstance(record, dict) and set(record) == {"name", "sha256", "size"}, "output_record")
         safe_relative(record["name"])
         require(record["name"] not in names and HEX.fullmatch(record["sha256"]) and
                 type(record["size"]) is int and record["size"] >= 0, "output_record")
         names.add(record["name"])
         total += record["size"]
         require(total <= budget["max_output_bytes"], "output_size_limit")
-        source_name = record["object"] if encrypted else record["name"]
-        safe_relative(source_name)
-        require(source_name not in expected_files, "output_object_duplicate")
-        expected_files.add(source_name)
-    actual_files = {r["name"] for r in tree_records(output_dir, dict(budget,
-                    max_output_bytes=budget["max_output_bytes"] + len(records) * 65536))}
-    require(actual_files == expected_files, "output_inventory")
+    actual_files = {r["name"] for r in tree_records(output_dir, budget)}
+    require(actual_files == names, "output_inventory")
     destination = Path(destination)
     require(not destination.exists(), "quarantine_exists")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -733,16 +770,15 @@ def verify_result(receipt, expected_context, signer_public, output_dir, destinat
         for record in records:
             target = temporary / record["name"]
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if encrypted:
-                actual = file_record(output_dir, record["object"])
-                require(actual["sha256"] == record["ciphertext_sha256"] and
-                        actual["size"] == record["ciphertext_size"], "ciphertext_integrity")
-                decrypt_file(Path(output_dir) / record["object"], target, output_key,
-                             artifact_context(expected_context, record["name"], "output"), record["size"])
-            else:
-                with open_artifact(output_dir, record["name"]) as (source, _), target.open("xb") as out:
-                    shutil.copyfileobj(source, out, length=CHUNK)
-            actual = file_record(temporary, record["name"])
+            with open_artifact(output_dir, record["name"]) as (source, _), target.open("xb") as out:
+                remaining = record["size"]
+                while remaining:
+                    block = source.read(min(CHUNK, remaining))
+                    require(len(block) > 0, "output_truncated")
+                    out.write(block)
+                    remaining -= len(block)
+                require(not source.read(1), "output_grew")
+            actual = file_record(temporary, record["name"], record["size"])
             require(actual["sha256"] == record["sha256"] and actual["size"] == record["size"], "output_integrity")
         os.rename(temporary, destination)
     finally:
@@ -750,6 +786,63 @@ def verify_result(receipt, expected_context, signer_public, output_dir, destinat
             shutil.rmtree(temporary)
     return dict(receipt_hash=digest(receipt), attempt_id=expected_context["attempt_id"],
                 output_dir=str(destination), outputs=records)
+
+
+def verify_confidential_result(receipt, payload, context, output_dir, destination, budget, key):
+    records = payload["outputs"]
+    require(payload["sealed_manifest"] == "manifest.enc" and isinstance(records, list)
+            and len(records) <= budget["max_files"] + 1, "sealed_output_schema")
+    names = set()
+    cap = budget["max_output_bytes"] + MAX_JSON + (len(records)+1)*65536
+    total = 0
+    for record in records:
+        require(isinstance(record, dict) and set(record) == {"name", "sha256", "size"}, "sealed_output_record")
+        name = record["name"]
+        require(isinstance(name, str) and re.fullmatch(r"(?:output_[0-9]{4}|manifest)\.enc", name)
+                and name not in names and HEX.fullmatch(record["sha256"])
+                and type(record["size"]) is int and record["size"] >= 0, "sealed_output_record")
+        actual = file_record(output_dir, name, cap - total)
+        require(actual == record, "ciphertext_integrity")
+        total += actual["size"]
+        names.add(name)
+    actual = tree_records(output_dir, dict(max_files=budget["max_files"]+1, max_output_bytes=cap))
+    require({record["name"] for record in actual} == names and "manifest.enc" in names, "output_inventory")
+    destination = Path(destination)
+    require(not destination.exists(), "quarantine_exists")
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix=".verify-", dir=destination.parent))
+    try:
+        private_manifest = temporary / ".sealed-manifest.json"
+        decrypt_file(Path(output_dir) / "manifest.enc", private_manifest, key,
+                     artifact_context(context, "manifest", "output"), MAX_JSON)
+        manifest = read_json(private_manifest)
+        private_manifest.unlink()
+        require(set(manifest) == {"outputs"} and isinstance(manifest["outputs"], list)
+                and len(manifest["outputs"]) <= budget["max_files"], "private_output_manifest")
+        plain_names, objects, total = set(), {"manifest.enc"}, 0
+        for record in manifest["outputs"]:
+            require(isinstance(record, dict) and set(record) == {"name", "sha256", "size", "object"}, "private_output_record")
+            safe_relative(record["name"])
+            require(record["name"] not in plain_names and record["object"] in names
+                    and record["object"] not in objects and HEX.fullmatch(record["sha256"])
+                    and type(record["size"]) is int and record["size"] >= 0, "private_output_record")
+            total += record["size"]
+            require(total <= budget["max_output_bytes"], "output_size_limit")
+            target = temporary / record["name"]
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            decrypt_file(Path(output_dir) / record["object"], target, key,
+                         artifact_context(context, record["object"], "output"), record["size"])
+            actual = file_record(temporary, record["name"], record["size"])
+            require(actual["sha256"] == record["sha256"] and actual["size"] == record["size"], "output_integrity")
+            plain_names.add(record["name"])
+            objects.add(record["object"])
+        require(objects == names, "private_output_inventory")
+        os.rename(temporary, destination)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    return dict(receipt_hash=digest(receipt), attempt_id=context["attempt_id"],
+                output_dir=str(destination), outputs=manifest["outputs"])
 
 
 def command(request):
@@ -762,7 +855,7 @@ def command(request):
         input_records = []
         total = 0
         for logical, source in sorted(sources.items()):
-            record = file_record(Path(source).parent, Path(source).name)
+            record = file_record(Path(source).parent, Path(source).name, limits(policy)["max_input_bytes"] - total)
             record["name"] = logical
             total += record["size"]
             require(total <= limits(policy)["max_input_bytes"], "input_size_limit")
@@ -791,6 +884,12 @@ def command(request):
         try:
             return broker.verify_result(request["context"]["attempt_id"], receipt,
                                         request["output_dir"], request["destination"])
+        finally:
+            broker.close()
+    if operation == "acknowledge":
+        broker = Broker(policy["broker_directory"], policy)
+        try:
+            return broker.acknowledge(request["attempt_id"], request["receipt_hash"])
         finally:
             broker.close()
     if operation == "release":

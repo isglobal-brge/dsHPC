@@ -32,8 +32,10 @@ def main():
         with tempfile.TemporaryDirectory(prefix="SIMULATED-PLAINTEXT-", dir=root) as scratch:
             scratch = Path(scratch)
             private = session.decrypt_inputs(root / "bundle", scratch / "input", 1024**2)
+            declared = private["request"].get("runner_request", {}).get("inputs", {}).get("numbers", {})
+            logical = Path(declared["path"]).name if declared else "numbers.json"
             payload = dict(parameters=private["request"]["parameters"],
-                           input=private["inputs"]["numbers.json"]["path"])
+                           input=private["inputs"][logical]["path"])
             (scratch / "output").mkdir()
             run(payload, scratch / "input", scratch / "output")
             receipt = session.seal_result(scratch / "output", root / "output", d.limits({}))
