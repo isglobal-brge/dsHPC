@@ -12,7 +12,7 @@
 #' @param kind Declared domain input kind.
 #' @param crop Optional named list with numeric `origin` and `size` vectors.
 #' @param minimised Whether the domain has applied its declared minimisation.
-#' @return A `dshpc_input_file` descriptor with a SHA-256 content digest.
+#' @return A file descriptor with a SHA-256 content digest and minimisation metadata.
 #' @export
 ds_delegation_input <- function(path, kind = "file", crop = NULL,
                                 minimised = FALSE) {
@@ -224,5 +224,18 @@ ds_delegation_input <- function(path, kind = "file", crop = NULL,
   if (!identical(policy$mode, "confidential")) return(invisible(TRUE))
   .dshpc_delegation_bridge(list(operation = "acknowledge", policy = policy,
     attempt_id = receipt$attempt_id, receipt_hash = receipt$receipt_hash), settings)
+  invisible(TRUE)
+}
+
+#' @keywords internal
+.dshpc_assert_delegation_policy <- function(spec,
+    settings = .dshpc_settings_for_spec(spec)) {
+  artifact <- any(vapply(spec$steps %||% list(), function(step)
+    identical(step$plane, "artifact"), logical(1)))
+  if (!artifact) return(invisible(TRUE))
+  policy <- .dshpc_delegation_policy(settings, required = FALSE)
+  if (!is.null(policy) && identical(policy$mode, "confidential") &&
+      identical(.executor_backend_name(settings), "embedded"))
+    stop("Confidential execution requires a delegated attested bootstrap; embedded execution is refused.", call. = FALSE)
   invisible(TRUE)
 }

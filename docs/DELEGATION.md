@@ -77,7 +77,9 @@ Confidential jobs require `request_v1` runners and an administrator supplied
 `bootstrap_command`. dsHPC rewrites the scheduled command to that bootstrap with
 only the public request, ciphertext bundle and sealed output directory. It does
 not send the legacy plaintext request to that command or fall back to trusted
-execution. The bootstrap transport adapter must transfer **only that bundle**;
+execution. Selecting a confidential policy with an embedded backend is rejected
+at submission and execution, including a changed deployment configuration.
+The bootstrap transport adapter must transfer **only that bundle**;
 never upload the enclosing step, input or controller directories. The local
 verification/quarantine directory must not be shared with the external worker.
 
@@ -103,7 +105,11 @@ requires a new attempt; retry does not replay a key release.
 After controller registration commits, the broker acknowledges completion and
 retires the stored key envelope. The controller's acceptance table remains the
 source of truth if acknowledgment is interrupted; expired attempts do not count
-against the pending quota. This is logical key retirement, not a guarantee of
+against the pending quota. Opening the broker also clears expired key envelopes,
+prunes tombstones after the configured `receipt_retention_seconds` (default one
+day after expiry, maximum 30 days), and enforces `max_state_records` (default
+10,000). Expired contexts remain invalid after pruning. SQLite can retain free
+pages up to that bounded high-water mark. This is logical key retirement, not a guarantee of
 physical erasure from filesystem snapshots or Python memory. A site must use
 protected guest memory/encrypted scratch, disable cores/swap/debugging, constrain
 runner egress inside the measured guest and enforce output/resource budgets.

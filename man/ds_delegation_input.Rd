@@ -8,7 +8,7 @@
 \item{crop}{Optional named list of numeric \code{origin} and \code{size} vectors.}
 \item{minimised}{Whether the domain applied its declared minimisation.}
 }
-\value{A \code{dshpc_input_file} descriptor with a SHA-256 content digest.}
+\value{A file descriptor with a SHA-256 content digest and minimisation metadata.}
 \description{Builds a file descriptor for artifact steps. Staging assigns opaque
 names per job. The domain must perform cropping, minimisation and authorization
 before creating this descriptor. Crop coordinates describe an already prepared ROI;

@@ -48,6 +48,18 @@ for (delegation_test_mode in c("trusted", "confidential")) local({
     expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM delegation_acceptances WHERE job_id = ?",
       params = list(submitted$job_id))$n, 1L)
 
+    # A changed live runner contract cannot reinterpret an already signed output.
+    stale <- trusted_hpc_call(dsHPC::ds_submit, job)
+    dsHPC:::.worker_dispatch(db)
+    changed <- runner
+    changed$outputs$result$kind <- "changed_summary"
+    trusted_hpc_call(dsHPC::register_dshpc_runner, changed, overwrite = TRUE)
+    dsHPC:::.worker_reap(db)
+    expect_equal(dsHPC:::.store_get_job(db, stale$job_id)$state, "FAILED")
+    expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM outputs WHERE job_id = ? AND kind = 'artifact_file'",
+      params = list(stale$job_id))$n, 0L)
+    trusted_hpc_call(dsHPC::register_dshpc_runner, runner, overwrite = TRUE)
+
     # A second completed transport has altered bytes before reaping. It cannot register.
     attacked <- trusted_hpc_call(dsHPC::ds_submit, job)
     dsHPC:::.worker_dispatch(db)
@@ -61,4 +73,34 @@ for (delegation_test_mode in c("trusted", "confidential")) local({
     expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM outputs WHERE job_id = ? AND kind = 'artifact_file'",
       params = list(attacked$job_id))$n, 0L)
   })
+})
+
+
+test_that("a confidential policy cannot silently execute on embedded backend", {
+  home <- setup_test_home()
+  on.exit(cleanup_test_home(home))
+  fixture <- setup_signed_test_policy(home, mode = "confidential")
+  withr::local_options(list(dshpc.home = home, dshpc.mode = "development",
+    dshpc.worker_autostart = FALSE, dshpc.executor_backend = "embedded"))
+  runner <- dsHPC::ds_runner("must_delegate", command = "/usr/bin/true",
+    args = "{request_file}", outputs = list())
+  trusted_hpc_call(dsHPC::register_dshpc_runner, runner)
+  job <- dsHPC::ds_job(label = "dsHPC_integration", steps = list(dsHPC::ds_step_run_artifact("must_delegate")))
+  expect_error(trusted_hpc_call(dsHPC::ds_submit, job), "embedded execution is refused")
+  # The guard consumes the resolved per-job settings, so an external unit stays valid.
+  expect_true(dsHPC:::.dshpc_assert_delegation_policy(job, settings = list(executor_backend = "external")))
+  expect_error(dsHPC:::.dshpc_assert_delegation_policy(job, settings = list(executor_backend = "embedded")),
+    "embedded execution is refused")
+  policy <- jsonlite::fromJSON(fixture$policy_file, simplifyVector = FALSE)
+  policy$mode <- "trusted"
+  writeLines(jsonlite::toJSON(policy, auto_unbox = TRUE), fixture$policy_file)
+  submitted <- trusted_hpc_call(dsHPC::ds_submit, job)
+  policy$mode <- "confidential"
+  writeLines(jsonlite::toJSON(policy, auto_unbox = TRUE), fixture$policy_file)
+  db <- dsHPC:::.db_connect()
+  on.exit(dsHPC:::.db_close(db), add = TRUE)
+  dsHPC:::.worker_dispatch(db)
+  expect_equal(dsHPC:::.store_get_job(db, submitted$job_id)$state, "FAILED")
+  expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM outputs WHERE job_id = ?",
+    params = list(submitted$job_id))$n, 0L)
 })

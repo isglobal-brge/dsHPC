@@ -664,6 +664,7 @@ hpcSubmitInternal <- function(spec_encoded, session_env = NULL,
     spec$.dshpc_unit <- selected_unit
   }
   .dshpc_assert_unit_dispatchable(spec)
+  .dshpc_assert_delegation_policy(spec)
   spec$.dshpc_provider <- provider
   runtime_revision <- .dshpc_runtime_revision(spec)
   if (!is.null(runtime_revision)) {
