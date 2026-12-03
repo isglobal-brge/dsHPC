@@ -37,9 +37,17 @@
     if (!is.list(step)) stop("Step ", i, " must be a list.", call. = FALSE)
     if (is.null(step$type)) stop("Step ", i, " missing 'type'.", call. = FALSE)
 
+    if (!is.character(step$type) || length(step$type) != 1L || is.na(step$type))
+      stop("Step type must be one string.", call. = FALSE)
+    if (step$type %in% c("assign_table", "assign_resource", "assign_expr", "aggregate"))
+      stop("Unsupported session step: ", step$type, ". Prepare inputs in the domain method before submission.", call. = FALSE)
     plane <- step$plane %||% .infer_step_plane(step$type)
-    if (!plane %in% c("session", "artifact"))
+    if (!is.character(plane) || length(plane) != 1L || is.na(plane) ||
+        !plane %in% c("session", "artifact"))
       stop("Step ", i, " invalid plane: '", plane, "'.", call. = FALSE)
+    if (identical(plane, "session") && !step$type %in% c("emit", "resolve_dataset",
+        "safe_summary", "publish_asset", "publish_dataset"))
+      stop("Unsupported session step type.", call. = FALSE)
     steps[[i]]$plane <- plane
 
     if (identical(plane, "artifact")) {
@@ -63,6 +71,28 @@
       .validate_identifier(step$asset_name, paste0("Step ", i, " asset_name"))
     if (!is.null(step$output_name))
       .validate_identifier(step$output_name, paste0("Step ", i, " output_name"))
+    if (step$type %in% c("publish_asset", "publish_dataset")) {
+      kind <- step$publish_kind %||% "generic"
+      .validate_identifier(kind, "Publisher kind")
+      if (!identical(kind, "generic") && is.null(.get_publisher(kind))) {
+        .load_publisher_packages(step)
+        if (is.null(.get_publisher(kind))) stop("Requested publisher is unavailable.", call. = FALSE)
+      }
+    }
+  }
+  for (i in seq_along(steps)) {
+    refs <- .normalize_step_input_refs(steps[[i]]$inputs)
+    for (ref in refs) {
+      if (is.null(ref$output)) next
+      .validate_identifier(ref$output, "Input output port")
+      if (length(ref$step) != 1L || is.na(ref$step) || ref$step < 1L || ref$step >= i)
+        stop("Output references require an earlier upstream step.", call. = FALSE)
+      source <- steps[[ref$step]]
+      available <- if (identical(source$type, "emit")) source$output_name else
+        names((.load_runner_config(source$runner %||% "") %||% list())$outputs)
+      if (length(available) && !ref$output %in% available)
+        stop("Unknown upstream output port.", call. = FALSE)
+    }
   }
   spec$steps <- steps
   if (!is.null(spec$dag_compiled)) .dag_dependencies(spec)
@@ -105,6 +135,15 @@
 #' @keywords internal
 .validate_runner_params <- function(step, runner_config, step_index) {
   allowed <- runner_config$allowed_params %||% character(0)
+  .sdk_named_list(step$artifacts %||% list(), "artifacts")
+  if (length(step$artifacts) && !identical(runner_config$protocol, "request_v1"))
+    stop("Typed artifacts require request_v1.", call. = FALSE)
+  if (length(setdiff(names(step$artifacts), names(runner_config$inputs))))
+    stop("Undeclared runner input.", call. = FALSE)
+  schemas <- runner_config$params %||% list()
+  required <- names(schemas)[vapply(schemas, function(x) isTRUE(x$required %||% TRUE), logical(1))]
+  if (length(setdiff(required, names(step$config))))
+    stop("Required runner parameter is missing.", call. = FALSE)
   if (!is.null(step$config)) {
     if (!is.list(step$config) ||
         (length(step$config) > 0L &&
@@ -117,6 +156,8 @@
     if (length(bad) > 0)
       stop("Step ", step_index, ": runner '", step$runner,
            "' does not allow: ", paste(bad, collapse = ", "), call. = FALSE)
+    for (name in names(step$config))
+      .dshpc_validate_param_value(step$config[[name]], schemas[[name]], name)
   }
 }
 

@@ -2,15 +2,15 @@
 
 #' Create a dsHPC DAG node
 #'
-#' Internal builder for domain packages composing dsHPC DAGs server-side.
+#' Pure builder for domain packages composing dsHPC DAGs server-side.
 #'
 #' @param id Character node identifier.
 #' @param step A `dshpc_step` object.
 #' @param inputs Optional upstream node ids, named inputs, or input descriptors.
 #' @return A `dshpc_pipeline_node`.
-#' @keywords internal
+#' @export
 ds_pipeline_node <- function(id, step, inputs = NULL) {
-  if (!is.character(id) || length(id) != 1L || !nzchar(id))
+  if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id))
     stop("'id' must be a non-empty string.", call. = FALSE)
   if (!inherits(step, "dshpc_step") && !is.list(step))
     stop("'step' must be a dshpc_step or list.", call. = FALSE)
@@ -30,7 +30,7 @@ ds_pipeline_node <- function(id, step, inputs = NULL) {
 #'
 #' @param nodes List of nodes created by `ds_pipeline_node()`.
 #' @return A `dshpc_pipeline`.
-#' @keywords internal
+#' @export
 ds_pipeline <- function(nodes) {
   if (!is.list(nodes) || length(nodes) == 0L)
     stop("'nodes' must be a non-empty list.", call. = FALSE)
@@ -46,6 +46,18 @@ ds_pipeline <- function(nodes) {
     out[[i]] <- node
   }
   pipeline <- list(nodes = out)
+  .compile_dag(pipeline)
+  for (node in out) {
+    for (input in if (is.list(node$inputs)) node$inputs else list()) {
+      if (!is.list(input) || is.null(input$output)) next
+      source <- out[[match(input$ref %||% input$node %||% input$id,
+        vapply(out, function(x) x$id, character(1)))]]$step
+      available <- if (identical(source$type, "emit")) source$output_name else
+        names(source$outputs %||% list())
+      if (length(available) && !input$output %in% available)
+        stop("Unknown upstream output port.", call. = FALSE)
+    }
+  }
   class(pipeline) <- c("dshpc_pipeline", "list")
   pipeline
 }

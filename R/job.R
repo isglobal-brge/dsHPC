@@ -2,7 +2,7 @@
 
 #' Create a dsHPC job specification
 #'
-#' Internal builder for server-side domain packages that prefer a typed helper
+#' Pure builder for server-side domain packages that prefer a typed helper
 #' over raw lists.
 #'
 #' @param steps List of `dshpc_step` objects created with `ds_step_*()`.
@@ -11,23 +11,29 @@
 #' @param name Optional human-readable job name for displays. If it contains the
 #'   dsHPC number placeholder, dsHPC resolves that placeholder on submit using
 #'   the next visible job number on each server.
-#' @param label Required domain label identifying the server-side package that
-#'   submitted the job.
+#' @param label Domain label identifying the submitting package. A missing label
+#'   is inferred by ds_submit(); hpcSubmitInternal() requires an explicit label.
 #' @param tags Optional character vector of operational tags.
 #' @param visibility Character visibility marker, usually `"private"` or
 #'   `"global"`.
 #' @param publish Optional publish metadata consumed by server packages.
 #' @param resource_class Optional coarse resource class.
-#' @param ... Additional server-side job specification fields.
+#' @param ... Optional reuse_fingerprint, cache, or cacheable fields. Unknown fields fail.
 #' @return A `dshpc_job` object.
-#' @keywords internal
+#' @export
 ds_job <- function(steps = NULL, name = NULL, label = NULL, tags = NULL,
                    visibility = "private", publish = NULL,
                    resource_class = NULL, pipeline = NULL, dag = NULL, ...) {
-  if (!is.character(label) || length(label) != 1L || is.na(label) ||
-      !nzchar(label)) {
+  if (!is.null(label) && (!is.character(label) || length(label) != 1L || is.na(label) ||
+      !nzchar(label))) {
     stop("'label' must be a non-empty domain label.", call. = FALSE)
   }
+  extra <- list(...)
+  .sdk_named_list(extra, "Additional job fields")
+  if (length(setdiff(names(extra), c("reuse_fingerprint", "cache", "cacheable"))))
+    stop("Unknown job builder field.", call. = FALSE)
+  if (!is.null(steps) && (!is.null(pipeline) || !is.null(dag)))
+    stop("Use either steps or a pipeline, not both.", call. = FALSE)
   if (!is.null(pipeline) && !is.null(dag))
     stop("Use either 'pipeline' or 'dag', not both.", call. = FALSE)
   if (!is.null(pipeline)) dag <- pipeline

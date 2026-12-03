@@ -7,10 +7,10 @@
   result <- tryCatch(.dshpc_with_private_umask({
     switch(step$type,
       resolve_dataset = .session_resolve_dataset(step, step_dir, db, job_id, step_index),
-      assign_table    = list(type = "assign_table", symbol = step$symbol),
-      assign_resource = list(type = "assign_resource", symbol = step$symbol),
-      assign_expr     = list(type = "assign_expr", symbol = step$symbol),
-      aggregate       = list(type = "aggregate", expr = step$expr),
+      assign_table = stop("Unsupported persisted session step: assign_table.", call. = FALSE),
+      assign_resource = stop("Unsupported persisted session step: assign_resource.", call. = FALSE),
+      assign_expr = stop("Unsupported persisted session step: assign_expr.", call. = FALSE),
+      aggregate = stop("Unsupported persisted session step: aggregate.", call. = FALSE),
       emit            = .session_emit(step, step_dir, db, job_id, step_index),
       safe_summary    = .session_safe_summary(job_id, step_dir, input_dir, db, step_index),
       publish_asset   = .execute_publish(job_id, step, input_dir, db),
@@ -19,18 +19,18 @@
     )
   }), error = function(e) {
     if (isTRUE(as.logical(.store_get_job(db, job_id)$dag))) {
-      .dag_fail_step(db, job_id, step_index, conditionMessage(e),
+      .dag_fail_step(db, job_id, step_index, "Session step failed.",
         retry = FALSE, attempt_id = attempt_id)
       return(NULL)
     }
     .store_update_step(db, job_id, step_index, state = "failed",
-      error_message = conditionMessage(e),
+      error_message = "Session step failed.",
       finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"))
     .store_update_job(db, job_id, state = "FAILED",
-      error_message = conditionMessage(e), worker_pid = NA_integer_,
+      error_message = "Session step failed.", worker_pid = NA_integer_,
       finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"))
     .db_log_event(db, job_id, "step_failed",
-      list(step_index = step_index, error = conditionMessage(e)))
+      list(step_index = step_index, error = "Session step failed."))
     return(NULL)
   })
 

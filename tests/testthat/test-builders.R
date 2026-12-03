@@ -69,11 +69,10 @@ test_that("ds_job creates valid job object", {
   expect_equal(job$resource_class, "cpu_heavy")
 })
 
-test_that("ds_job requires a label", {
-  expect_error(
-    dsHPC:::ds_job(steps = list(dsHPC:::ds_step_emit("out"))),
-    "non-empty domain label"
-  )
+test_that("ds_job allows ds_submit to infer a missing label", {
+  expect_null(dsHPC::ds_job(steps = list(dsHPC::ds_step_emit("out")))$label)
+  expect_error(dsHPC::ds_job(steps = list(dsHPC::ds_step_emit("out")), label = ""),
+    "non-empty domain label")
 })
 
 test_that("ds_job rejects empty steps", {

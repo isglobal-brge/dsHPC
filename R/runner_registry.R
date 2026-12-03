@@ -194,6 +194,7 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
 #' @keywords internal
 .validate_runner_config <- function(config, name = NULL) {
   if (!is.list(config)) stop("Runner config must be a list.", call. = FALSE)
+  .sdk_named_list(config, "Runner config")
   config$name <- name %||% config$name
   config$name <- .validate_identifier(config$name, "Runner name")
   if (!grepl("^[A-Za-z0-9_]+$", config$name)) {
@@ -203,7 +204,7 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
 
   command <- config$command %||% "python"
   if (!is.character(command) || length(command) != 1 || !nzchar(command) ||
-      grepl("[\r\n]", command)) {
+      is.na(command) || grepl("[\r\n{}]", command)) {
     stop("Runner '", config$name, "' has invalid command.", call. = FALSE)
   }
   config$command <- command
@@ -211,11 +212,34 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
   if (!is.null(config$args_template)) {
     if (is.list(config$args_template) && length(config$args_template) == 0L) {
       config$args_template <- character(0)
-    } else if (!is.atomic(config$args_template)) {
+    } else if (!is.character(config$args_template) ||
+        anyNA(config$args_template) || any(grepl("[\r\n]", config$args_template))) {
       stop("Runner '", config$name, "' args_template must be a vector.",
            call. = FALSE)
     } else {
       config$args_template <- as.character(config$args_template)
+    }
+  }
+
+  .dshpc_validate_argv_runner(config)
+  config$protocol <- config$protocol %||% "argv_v1"
+  if (!is.character(config$protocol) || length(config$protocol) != 1L ||
+      is.na(config$protocol) || !config$protocol %in% c("argv_v1", "request_v1"))
+    stop("Unsupported runner protocol.", call. = FALSE)
+  config <- .dshpc_validate_runner_contracts(config)
+  timeout <- config$timeout_secs %||% 3600
+  if (!is.numeric(timeout) || length(timeout) != 1L || is.na(timeout) ||
+      !is.finite(timeout) || timeout <= 0 || timeout > 604800)
+    stop("Runner timeout_secs must be finite and between 0 and 604800.", call. = FALSE)
+  config$timeout_secs <- timeout
+  if (!is.null(config$resources)) {
+    .sdk_named_list(config$resources, "Runner resources")
+    for (resource in intersect(names(config$resources), c("memory_mb", "cpu_slots", "gpus"))) {
+      value <- config$resources[[resource]]
+      if (!is.numeric(value) || length(value) != 1L || is.na(value) ||
+          !is.finite(value) || value < 0 || value != floor(value) ||
+          (resource != "gpus" && value == 0))
+        stop("Invalid runner resource demand.", call. = FALSE)
     }
   }
 
@@ -244,9 +268,10 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
     bad_names <- !grepl("^[A-Za-z_][A-Za-z0-9_]*$", env_names)
     reserved <- toupper(env_names) %in% .BLOCKED_ENV_VARS |
       startsWith(toupper(env_names), "DSHPC_")
-    if (any(bad_names) || any(reserved)) {
+    if (any(bad_names) || any(reserved) ||
+        any(!env_names %in% .DSHPC_RUNNER_ENV_ALLOWLIST)) {
       stop("Runner '", config$name,
-        "' env contains an invalid or reserved variable.", call. = FALSE)
+        "' env contains an invalid, reserved, or non-allowlisted variable.", call. = FALSE)
     }
     valid_values <- vapply(config$env, function(value) {
       is.atomic(value) && length(value) == 1L && !is.na(value)
@@ -264,4 +289,33 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
       call. = FALSE)
   }
   config
+}
+
+
+# Runtime tuning only: credentials and arbitrary variables never reach runners.
+.DSHPC_RUNNER_ENV_ALLOWLIST <- c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+  "MKL_NUM_THREADS", "MKL_SERVICE_FORCE_INTEL", "MKL_THREADING_LAYER",
+  "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "PYTHONUNBUFFERED",
+  "PYTHONDONTWRITEBYTECODE", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
+
+.dshpc_validate_argv_runner <- function(config) {
+  command <- tolower(basename(config$command))
+  args <- config$args_template %||% character()
+  shell <- c("sh", "bash", "dash", "zsh", "ksh", "csh", "tcsh", "fish",
+    "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "busybox")
+  if (command %in% shell ||
+      (command %in% c("env", "env.exe", "xargs", "sudo", "su") && length(args)))
+    stop("Shell and command-wrapper runners are not permitted; use argv-only execution.", call. = FALSE)
+  interpreter <- grepl("^(python([0-9.]+)?|pypy([0-9.]+)?|r|rscript|perl|ruby|node|nodejs|php|lua|julia)(\\.exe)?$", command)
+  if (interpreter && any(grepl("^(-[ceEr]|--eval|--execute|--command)(=|$|.)", args)))
+    stop("Interpreter text execution is not permitted; register a static script or module.", call. = FALSE)
+  placeholders <- unique(unlist(regmatches(args, gregexpr("\\{[A-Za-z0-9_.-]+\\}", args))))
+  allowed <- paste0("{", c("input_dir", "output_dir", "step_dir", "request_file", "runner_dir",
+    if (!identical(config$protocol, "request_v1")) config$allowed_params), "}")
+  if (length(setdiff(placeholders, allowed)))
+    stop("Runner arguments contain an undeclared placeholder.", call. = FALSE)
+  if (identical(config$protocol, "request_v1") &&
+      !any(grepl("{request_file}", args, fixed = TRUE)))
+    stop("request_v1 runners must receive {request_file}.", call. = FALSE)
+  invisible(TRUE)
 }

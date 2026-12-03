@@ -2,7 +2,9 @@
 
 #' dsHPC Step Constructors
 #'
-#' Internal builders for server-side packages composing dsHPC job specs.
+#' Pure builders for server-side packages composing dsHPC job specs.
+#' Unsupported assign/aggregate compatibility builders are not exported and
+#' their step types fail at submission.
 #'
 #' @param table,resource,expr DataSHIELD table/resource/expression payload.
 #' @param symbol Server-side symbol name.
@@ -12,7 +14,9 @@
 #' @param columns Optional columns for tabular staging.
 #' @param format Staging format.
 #' @param runner Allowlisted artifact runner name.
-#' @param config Runner configuration list.
+#' @param config Legacy name for scalar runner parameters.
+#' @param params Named typed scalar parameters; use either params or config.
+#' @param artifacts Named authorized file descriptors from ds_input_file().
 #' @param inputs Optional upstream step or DAG node inputs.
 #' @param target_dataset Dataset receiving a published asset.
 #' @param asset_name Asset name.
@@ -22,7 +26,6 @@
 #' @param modality Dataset modality.
 #' @return A `dshpc_step`.
 #' @name ds_steps
-#' @keywords internal
 NULL
 
 #' @rdname ds_steps
@@ -47,6 +50,7 @@ ds_step_aggregate <- function(expr) {
 }
 
 #' @rdname ds_steps
+#' @export
 ds_step_emit <- function(output_name, value = NULL) {
   .make_step("emit", plane = "session", output_name = output_name, value = value)
 }
@@ -63,12 +67,25 @@ ds_step_stage_tabular <- function(resource, columns = NULL, format = "parquet") 
 }
 
 #' @rdname ds_steps
-ds_step_run_artifact <- function(runner, config = list(), inputs = NULL) {
-  .make_step("run_artifact", plane = "artifact", runner = runner,
+#' @export
+ds_step_run_artifact <- function(runner, config = list(), inputs = NULL,
+                                 params = NULL, artifacts = list()) {
+  .validate_identifier(runner, "Runner name")
+  if (!is.null(params)) {
+    if (!missing(config)) stop("Use either params or config.", call. = FALSE)
+    config <- params
+  }
+  .sdk_named_list(config, "params")
+  .sdk_named_list(artifacts, "artifacts")
+  for (name in names(config)) .dshpc_validate_param_value(config[[name]], name = name)
+  step <- .make_step("run_artifact", plane = "artifact", runner = runner,
              config = config, inputs = inputs)
+  if (length(artifacts)) step$artifacts <- artifacts
+  step
 }
 
 #' @rdname ds_steps
+#' @export
 ds_step_publish_asset <- function(target_dataset, asset_name,
                                   asset_type = "derived",
                                   publish_kind = "generic") {
@@ -78,6 +95,7 @@ ds_step_publish_asset <- function(target_dataset, asset_name,
 }
 
 #' @rdname ds_steps
+#' @export
 ds_step_publish_dataset <- function(dataset_id, title, modality,
                                     publish_kind = "generic") {
   .make_step("publish_dataset", plane = "session", dataset_id = dataset_id,
@@ -85,6 +103,7 @@ ds_step_publish_dataset <- function(dataset_id, title, modality,
 }
 
 #' @rdname ds_steps
+#' @export
 ds_step_safe_summary <- function() {
   .make_step("safe_summary", plane = "session")
 }
@@ -101,4 +120,22 @@ print.dshpc_step <- function(x, ...) {
   cat("dshpc_step\n  Type:", x$type, "\n  Plane:", x$plane, "\n")
   if (!is.null(x$runner)) cat("  Runner:", x$runner, "\n")
   invisible(x)
+}
+
+
+#' Create a typed domain publication step
+#' @param publisher Registered v2 publisher name; no generic fallback.
+#' @param outputs Named output contracts from ds_output().
+#' @param config Domain publication metadata, retained only on the server.
+#' @param publisher_package Optional package to load in a fresh worker.
+#' @return A session-plane publication step.
+#' @export
+ds_step_publish <- function(publisher, outputs, config = list(), publisher_package = NULL) {
+  .validate_identifier(publisher, "Publisher kind")
+  if (identical(publisher, "generic")) stop("Use the explicit generic publication builder.", call. = FALSE)
+  .sdk_named_list(config, "Publication metadata")
+  .dshpc_validate_runner_contracts(list(outputs = outputs))
+  if (!is.null(publisher_package)) .validate_identifier(publisher_package, "Publisher package")
+  .make_step("publish_asset", plane = "session", publish_kind = publisher,
+    outputs = outputs, config = config, publisher_package = publisher_package)
 }

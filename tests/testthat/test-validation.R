@@ -51,7 +51,7 @@ test_that("completed-reuse fingerprints are immutable digest identities", {
 })
 
 test_that("step plane is inferred from type", {
-  spec <- list(steps = list(list(type = "aggregate")))
+  spec <- list(steps = list(list(type = "emit")))
   result <- dsHPC:::.validate_job_spec(spec)
   expect_equal(result$steps[[1]]$plane, "session")
 })
