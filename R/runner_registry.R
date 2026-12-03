@@ -293,6 +293,7 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
     stop("Runner '", config$name, "' has invalid registration ownership.",
       call. = FALSE)
   }
+  config <- .dshpc_validate_pipeline_runner(config)
   config
 }
 

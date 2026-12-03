@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "scheduler": "torque",
+  "commands": {"qsub": "qsub", "qstat": "qstat", "qdel": "qdel"}
+}

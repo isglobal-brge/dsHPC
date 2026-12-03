@@ -205,6 +205,7 @@
   if (is.null(job_spec)) {
     stop("Durable job specification is unavailable.", call. = FALSE)
   }
+  .dshpc_pipeline_assert_backend(runner_config, .dshpc_settings_for_spec(job_spec))
   .dshpc_assert_runtime_identity(job_spec,
     runner_overrides = stats::setNames(list(runner_config), runner_name))
   .validate_runner_params(step, runner_config, step_index)
@@ -262,6 +263,7 @@
     .dshpc_with_private_umask(writeLines(jsonlite::toJSON(request,
       auto_unbox = TRUE, null = "null", digits = NA), request_file, useBytes = TRUE))
   }
+  .dshpc_stage_pipeline_bundle(runner_config, request_dir)
   # Package runner resources are copied individually into the admitted RO tree.
   resource_dir <- system.file("runners", package = "dsHPC")
   templates <- as.character(runner_config$args_template %||% character())

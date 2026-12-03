@@ -17,8 +17,9 @@ Description: Server-side DataSHIELD package for durable federated job execution.
 License: MIT + file LICENSE
 Encoding: UTF-8
 OS_type: unix
-SystemRequirements: POSIX operating system; Python (>= 3.9) and the Python
-    cryptography package (>= 41) for optional delegated execution
+SystemRequirements: POSIX operating system; Python (>= 3.9) for optional
+    scheduler, pipeline, delegation and provenance adapters; Python cryptography
+    (>= 41) for optional delegated execution and provenance signing
 Depends:
     R (>= 4.1.0)
 Imports:
@@ -37,6 +38,7 @@ Imports:
     yaml
 Suggests:
     dsImaging,
+    dsHPCClient (>= 0.5.0),
     testthat (>= 3.0.0),
     pkgload,
     withr,

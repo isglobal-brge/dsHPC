@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "scheduler": "lsf",
+  "commands": {"bsub": "bsub", "bjobs": "bjobs", "bkill": "bkill"}
+}

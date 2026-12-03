@@ -4,7 +4,12 @@
 \alias{.backend_cancel_command}
 \title{Run a backend cancellation command and report whether it accepted the request}
 \usage{
-.backend_cancel_command(command, args, env = character(0))
+.backend_cancel_command(
+  command,
+  args,
+  env = character(0),
+  timeout = .dshpc_option("backend_command_timeout_secs", 10)
+)
 }
 \description{
 Run a backend cancellation command and report whether it accepted the request

@@ -1,4 +1,26 @@
-# dsHPC 0.5.0
+# dsHPC 0.5.0 (unreleased)
+
+* Added optional external-backend scheduler templates for PBS/Torque, SGE/UGE,
+  LSF, HTCondor and AWS Batch, with bounded literal-argv control commands,
+  resource requests, conservative status mapping and cancellation. Administrator
+  configuration examples and fake scheduler CLI tests ship with the package.
+* Added a fail-closed Trustee v0.23.0 EAR verifier beside Google Confidential
+  Space. It pins the AS signer/build/policy, binds per-attempt keys and nonce,
+  and checks measured workload/InitData and TCB/debug policy for TDX, SNP, SGX
+  and Azure confidential vTPM. Azure requires a trusted v2-only AS ingress;
+  synthetic evidence is test coverage, not live hardware acceptance. See
+  docs/TRUSTEE.md.
+* Added optional pinned Nextflow, Snakemake and MONAI Application Package runner
+  kinds. Workflow bundles, exact versions and OCI images are pinned; static
+  adapters use request_v1 and argv, declared ports and network isolation by
+  default. Small admin/domain fixtures and analyst-only examples are included.
+* Added private per-job/publication Workflow Run RO-Crate exports and signed
+  in-toto/SLSA statements, with digest verification and independent signer/builder
+  pinning. Sensitive parameters are excluded by default. These server-package
+  APIs do not expose provenance or patient-level outputs to analysts. See
+  docs/PROVENANCE.md for the later dsImaging integration.
+* All standards integrations are optional; no engine, scheduler, attestation
+  service, signer or Python environment is installed or contacted automatically.
 
 * Added exported typed runner/parameter/input/output/job/pipeline builders,
   direct-list ds_submit(), named output references, synthetic in-process test
@@ -27,7 +49,7 @@
 * Delegated results require authenticated job/attempt/runtime-bound content
   manifests and reject replay. Optional confidential staging uses per-job AEAD
   and pluggable attestation verification. The simulated verifier is tests-only
-  and refused in production. Unsupported SNP/GPU attestation fails closed;
+  and refused in production. Unsupported verifier/TEE/GPU combinations fail closed;
   real Confidential Space/cloud and hardware acceptance remain deployment tests.
 
 ## Migration from 0.4.x

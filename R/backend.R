@@ -688,8 +688,11 @@
     DSHPC_LOCAL_STEP_DIR = prepared$local_step_dir %||% step_dir,
     DSHPC_LOCAL_OUTPUT_DIR = prepared$local_output_dir %||% file.path(step_dir, "output"),
     DSHPC_LOCAL_STEP_SCRIPT = prepared$local_script_path %||% script,
-    DSHPC_MEMORY_MB = as.character(profile$memory_mb %||% 0L),
-    DSHPC_CPU_SLOTS = as.character(profile$cpu_slots %||% 0L),
+    DSHPC_MEMORY_MB = as.character(max(1L, as.integer(profile$memory_mb %||% 1L))),
+    DSHPC_CPU_SLOTS = as.character(max(1L, as.integer(profile$cpu_slots %||% 1L))),
+    DSHPC_TIMEOUT_SECS = as.character(min(settings$default_timeout_secs %||% 86400L,
+      prepared$runner_config$timeout_secs %||% 86400L)),
+    .backend_control_environment(settings),
     DSHPC_GPUS = as.character(gpu_request$requested %||% 0L),
     DSHPC_GPUS_REQUIRED = as.character(gpu_request$required %||% 0L),
     DSHPC_GPUS_OPTIONAL = as.character(gpu_request$optional %||% 0L),
@@ -700,7 +703,8 @@
   stderr_path <- tempfile("dshpc_external_submit_stderr_")
   on.exit(unlink(stderr_path, force = TRUE), add = TRUE)
   out <- tryCatch(suppressWarnings(.dshpc_system2(submit$command, submit$args,
-    stdout = TRUE, stderr = stderr_path, env = .backend_env(env))), error = function(e)
+    stdout = TRUE, stderr = stderr_path, env = .backend_env(env),
+    timeout = settings$backend_command_timeout_secs %||% 10)), error = function(e)
       stop("External submit failed: ", "control command failed", call. = FALSE))
   status <- attr(out, "status")
   stderr <- if (file.exists(stderr_path)) {
@@ -1167,12 +1171,12 @@
   backend_step_dir <- .backend_map_path(step_dir, "local_to_backend", settings)
   env <- c(DSHPC_EXTERNAL_ID = external_id,
     DSHPC_STEP_DIR = backend_step_dir,
-    DSHPC_LOCAL_STEP_DIR = step_dir)
+    DSHPC_LOCAL_STEP_DIR = step_dir, .backend_control_environment(settings))
   stderr_path <- tempfile("dshpc_external_status_stderr_")
   on.exit(unlink(stderr_path, force = TRUE), add = TRUE)
   out <- tryCatch(suppressWarnings(.dshpc_system2(status$command,
     c(status$args, external_id), stdout = TRUE, stderr = stderr_path,
-    env = .backend_env(env))), error = function(e)
+    env = .backend_env(env), timeout = settings$backend_command_timeout_secs %||% 10)), error = function(e)
       structure(paste("STATUS_ERROR", conditionMessage(e)), status = 127L))
   code <- attr(out, "status") %||% 0L
   if (!identical(as.integer(code), 0L)) {
@@ -1219,7 +1223,9 @@
     cancel <- .backend_command_parts(settings$external_cancel_cmd)
     return(invisible(.backend_cancel_command(cancel$command,
       c(cancel$args, external_id),
-      env = .backend_env(c(DSHPC_EXTERNAL_ID = external_id)))))
+      env = .backend_env(c(DSHPC_EXTERNAL_ID = external_id,
+        .backend_control_environment(settings))),
+      timeout = settings$backend_command_timeout_secs %||% 10)))
   }
   if (identical(backend, "kubernetes")) {
     kubectl <- .backend_kubernetes_contract(settings)$kubectl
@@ -1233,14 +1239,22 @@
 
 #' Run a backend cancellation command and report whether it accepted the request
 #' @keywords internal
-.backend_cancel_command <- function(command, args, env = character(0)) {
+.backend_cancel_command <- function(command, args, env = character(0),
+                                    timeout = .dshpc_option("backend_command_timeout_secs", 10)) {
   if (is.null(command) || length(command) != 1L || is.na(command) ||
       !nzchar(command)) return(FALSE)
   out <- tryCatch(suppressWarnings(.dshpc_system2(command, args,
-    stdout = TRUE, stderr = TRUE, env = env)), error = function(e) NULL)
+    stdout = TRUE, stderr = TRUE, env = env, timeout = timeout)), error = function(e) NULL)
   if (is.null(out)) return(FALSE)
   status <- attr(out, "status") %||% 0L
   identical(as.integer(status), 0L)
+}
+
+# Wrapper child processes share the controller's bounds; wrappers never receive
+# arbitrary session environment variables or scheduler credentials.
+.backend_control_environment <- function(settings = .dshpc_settings()) {
+  c(DSHPC_BACKEND_COMMAND_TIMEOUT_SECS = as.character(settings$backend_command_timeout_secs %||% 10),
+    DSHPC_BACKEND_MAX_OUTPUT_BYTES = as.character(settings$backend_max_output_bytes %||% 65536L))
 }
 
 #' @keywords internal
@@ -1429,8 +1443,8 @@
       mounts$source[[i]], ":", mounts$target[[i]], if (mounts$read_only[[i]]) ":ro" else ":rw"))), use.names = FALSE),
     "-w", workdir,
     env_args,
+    "--entrypoint", prepared$command,
     container$image,
-    prepared$command,
     prepared$args)
   pull_lines <- character(0)
   deadline <- .dshpc_parse_option("backend_pull_timeout_secs", settings$backend_pull_timeout_secs %||% 120)

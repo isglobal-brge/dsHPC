@@ -1,0 +1,15 @@
+# Snakemake 8.29.1, local executor; data never enters a shell command.
+import csv
+import json
+from pathlib import Path
+
+rule metrics:
+    input:
+        config["dshpc"]["inputs"]["table"]["path"]
+    output:
+        str(Path(config["dshpc"]["output_dir"], "metrics.json"))
+    run:
+        with open(input[0]) as stream:
+            values = [float(row["value"]) for row in csv.DictReader(stream)]
+        Path(output[0]).write_text(json.dumps({
+            "rows": len(values), "total": sum(values) * config["dshpc"]["params"]["scale"]}))

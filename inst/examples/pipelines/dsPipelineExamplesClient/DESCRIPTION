@@ -1,0 +1,8 @@
+Package: dsPipelineExamplesClient
+Version: 0.1.0
+Title: Client for Fixed Synthetic dsHPC Pipeline Examples
+Description: Analyst calls for three fixed synthetic pipeline operations.
+Authors@R: person("dsHPC", "Contributors", role = c("aut", "cre"), email = "noreply@example.org")
+License: MIT
+Encoding: UTF-8
+Imports: DSI

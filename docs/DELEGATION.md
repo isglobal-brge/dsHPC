@@ -136,10 +136,18 @@ rejects missing evidence, unsupported modes and superseded attempts.
   Secure Boot, production/debug status, stable OS image, approved workload
   digest/configuration and site TCB requirements. Token-selected key endpoints,
   unsupported JWT algorithms and missing claims fail closed.
+* `trustee`: verifies a Trustee v0.23.0 AS EAR-04 token under locally pinned
+  ES256 signing keys. It binds the full attempt and both supervisor keys, checks
+  measured workload InitData/image inventory, approved TDX/SNP/SGX or Azure
+  SNP/TDX vTPM measurements, TCB and debug restrictions. SGX requires an enforcing
+  enclave supervisor; Azure requires a trusted v2-only AS ingress. See
+  [Trustee protocol, configuration and deployment
+  acceptance](TRUSTEE.md). The tests use synthetic signed evidence, not live
+  Trustee or hardware quotes.
 * `amd-sev-snp`: explicitly unavailable and denied. Parsing an SNP report without
   collateral/revocation/TCB and full measured workload verification would be
-  misleading. A future adapter can use an established site verifier such as
-  Trustee/go-sev-guest with an approved workload chain.
+  misleading. Use the `trustee` path with an approved SNP workload chain and
+  deployment validation instead of treating a bare SNP report as sufficient.
 
 Confidential GPU jobs are denied until a composed CPU+GPU verifier and protected
 transfer policy are implemented. CPU attestation cannot authorize plaintext GPU
@@ -224,5 +232,6 @@ TDX image through the actual broker TLS/transport/bootstrap chain. Verify its li
 claim shape, key provenance, image/launch restrictions, TCB policy and negative
 matrix; test interruption, controller restart/acknowledgment, mount and guest
 egress enforcement, protected scratch and numerical equivalence. Ordinary RunPod
-CPU/GPU tests establish transport/runner compatibility only. SNP and confidential
-GPU support remain fail-closed implementation work, not pending benchmark claims.
+CPU/GPU tests establish transport/runner compatibility only. Direct SNP and
+confidential GPU support remain fail-closed implementation work; the Trustee SNP
+path requires its own live acceptance as described in [TRUSTEE.md](TRUSTEE.md).

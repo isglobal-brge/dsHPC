@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "scheduler": "aws_batch",
+  "commands": {"aws": "aws"},
+  "region": "eu-west-1",
+  "queue": "REPLACE_WITH_APPROVED_QUEUE",
+  "job_definition": "REPLACE_WITH_APPROVED_DEFINITION:1",
+  "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "network_isolation_confirmed": false,
+  "environment": {"AWS_CONFIG_FILE": "/etc/dshpc/aws/config"}
+}

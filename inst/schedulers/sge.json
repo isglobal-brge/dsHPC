@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "scheduler": "sge",
+  "commands": {"qsub": "qsub", "qstat": "qstat", "qacct": "qacct", "qdel": "qdel"},
+  "parallel_environment": "smp",
+  "memory_resource": "mem_free",
+  "gpu_resource": "gpu",
+  "gpu_per_slot": false
+}

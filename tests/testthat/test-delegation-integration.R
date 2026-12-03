@@ -48,6 +48,15 @@ for (delegation_test_mode in c("trusted", "confidential")) local({
     expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM delegation_acceptances WHERE job_id = ?",
       params = list(submitted$job_id))$n, 1L)
 
+    provenance <- dsHPC:::.dshpc_provenance_snapshot(db, submitted$job_id,
+      "dsHPC_integration", list(), NULL)
+    expect_true(dsHPC::ds_input_file(source, "numbers")$sha256 %in%
+      vapply(provenance$inputs, `[[`, character(1), "sha256"))
+    expect_true(digest::digest(file = rows$path_or_ref[[1]], algo = "sha256") %in%
+      vapply(provenance$outputs, `[[`, character(1), "sha256"))
+    expect_length(provenance$parameters, 0L)
+    expect_length(provenance$runners, 1L)
+
     # A changed live runner contract cannot reinterpret an already signed output.
     stale <- trusted_hpc_call(dsHPC::ds_submit, job)
     dsHPC:::.worker_dispatch(db)

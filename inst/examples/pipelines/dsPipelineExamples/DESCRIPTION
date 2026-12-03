@@ -1,0 +1,10 @@
+Package: dsPipelineExamples
+Version: 0.1.0
+Title: Fixed Synthetic dsHPC Pipeline Examples
+Description: Optional example domain package exposing three fixed synthetic
+    operations for dsHPC pipeline acceptance. No patient data are accessed.
+Authors@R: person("dsHPC", "Contributors", role = c("aut", "cre"), email = "noreply@example.org")
+License: MIT
+Encoding: UTF-8
+Imports: dsHPC
+AggregateMethods: pipelineExampleDS

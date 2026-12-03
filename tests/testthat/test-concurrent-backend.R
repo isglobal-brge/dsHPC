@@ -150,9 +150,15 @@ test_that("embedded DAG containers use container commands and overlap", {
   dir.create(bin)
   runtime <- file.path(bin, "docker")
   writeLines(c("#!/bin/sh",
+    "[ \"$1\" != rm ] || exit 0",
     "printf '%s\\n' \"$@\" > \"$DSHPC_STEP_DIR/docker-args\"",
-    "while [ \"$#\" -gt 0 ] && [ \"$1\" != fixture:latest ]; do shift; done",
-    "[ \"$#\" -gt 0 ] || exit 54", "shift", "exec \"$@\""), runtime)
+    "entrypoint=",
+    "while [ \"$#\" -gt 0 ] && [ \"$1\" != fixture:latest ]; do",
+    "  if [ \"$1\" = --entrypoint ]; then shift; entrypoint=$1; fi",
+    "  shift",
+    "done",
+    "[ \"$#\" -gt 0 ] && [ -n \"$entrypoint\" ] || exit 54",
+    "shift", "exec \"$entrypoint\" \"$@\""), runtime)
   Sys.chmod(runtime, "0755")
   withr::local_envvar(c(PATH = paste(bin, Sys.getenv("PATH"), sep = .Platform$path.sep)))
   withr::local_options(list(dshpc.container_run_as_current_user = FALSE,
@@ -182,7 +188,8 @@ test_that("embedded DAG containers use container commands and overlap", {
     args <- readLines(file.path(fixture$home, "artifacts", job_id,
       sprintf("step_%03d", index), "docker-args"))
     expect_equal(args[match("--network", args) + 1L], "none")
-    expect_equal(args[match("fixture:latest", args) + 1L], file.path(R.home("bin"), "Rscript"))
+    expect_equal(args[match("--entrypoint", args) + 1L], file.path(R.home("bin"), "Rscript"))
+    expect_equal(args[match("fixture:latest", args) + 1L], "--vanilla")
     expect_false(any(grepl("missing/native|native-args-must-not-run", args)))
   }
   for (path in release) {

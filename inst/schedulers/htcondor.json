@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "scheduler": "htcondor",
+  "commands": {"condor_submit": "condor_submit", "condor_q": "condor_q", "condor_history": "condor_history", "condor_rm": "condor_rm"}
+}

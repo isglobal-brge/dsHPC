@@ -219,3 +219,28 @@ Its later SDK migration should make these changes in order:
 
 No new analyst YAML, runner, job-spec, image, mount or key argument is required.
 The analyst client stays an observer; domain clients own scientific operations.
+
+## Optional standard integrations in unreleased 0.5.0
+
+The core remains usable without any of these integrations:
+
+* Administrators can use `hpcSchedulerTemplate()` to construct existing external
+  backend fields for PBS/Torque, SGE/UGE, LSF, HTCondor or AWS Batch. Installed
+  `schedulers/README.md` documents the control commands and deployment contract.
+* `ds_pipeline_bundle()` and `ds_pipeline_runner()` describe pinned Nextflow,
+  Snakemake and MONAI Application Package workloads under the same typed runner,
+  input/output, version, resource and isolation rules. See
+  [pipeline runners](docs/PIPELINE_RUNNERS.md) and the separate administrator and
+  analyst examples in `inst/examples/pipelines`.
+* The confidential broker accepts the optional pinned Trustee verifier in
+  addition to Google Confidential Space. See [Trustee](docs/TRUSTEE.md) for the
+  protocol, measured policy mapping and real deployment acceptance requirements.
+* `ds_provenance_signer()`, `ds_export_provenance()` and
+  `ds_verify_provenance()` create and verify private signed standard provenance
+  after terminal completion. [Provenance](docs/PROVENANCE.md) specifies the format,
+  privacy limits and exact future dsImaging call sequence. Exported provenance
+  is never automatically client-safe; the analyst observer API is unchanged.
+
+These additions need no registry schema migration. Drain jobs before changing
+sealed runner/runtime definitions as usual. Export provenance before retiring
+the matching runtime, because legacy or mismatched identities are not relabeled.

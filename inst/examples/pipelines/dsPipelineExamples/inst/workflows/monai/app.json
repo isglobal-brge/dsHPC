@@ -1,0 +1,11 @@
+{
+  "apiVersion": "1.0.0",
+  "type": "application",
+  "version": "1.0.0",
+  "command": "/usr/bin/python3 /opt/holoscan/app/app.py",
+  "environment": {},
+  "input": {"path": "input/", "formats": [{"file": {"extensions": ["csv"]}}]},
+  "output": {"path": "output/", "format": "file"},
+  "workingDirectory": "/var/holoscan/",
+  "timeout": 60
+}

@@ -8,6 +8,7 @@ Private keys and plaintext requests must never enter scheduler argv or logs.
 import argparse
 import base64
 import contextlib
+import datetime
 import hashlib
 import json
 import math
@@ -26,7 +27,7 @@ import urllib.request
 import uuid
 
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa, utils
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
@@ -37,6 +38,8 @@ MAX_JSON = 1024 * 1024
 GOOGLE_ISSUER = "https://confidentialcomputing.googleapis.com"
 GOOGLE_JWKS = ("https://www.googleapis.com/service_accounts/v1/metadata/jwk/"
                "signer@confidentialspace-sign.iam.gserviceaccount.com")
+TRUSTEE_PROFILE = "tag:github.com,2024:confidential-containers/Trustee"
+TRUSTEE_TOKEN_FORMAT = "trustee-0.23.0-ear-04"
 HEX = re.compile(r"^[0-9a-f]{64}$")
 ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -460,7 +463,342 @@ class AmdSevSnpVerifier(Verifier):
         raise Denied("amd_sev_snp_verifier_unavailable")
 
 
-VERIFIERS = {item.name: item for item in (SimulatedVerifier, GoogleConfidentialSpaceVerifier, AmdSevSnpVerifier)}
+def trustee_runtime_data(context, exchange_public, signing_public, policy):
+    """Structured AS report-data: only public context/key digests, no job values.
+
+    The supervisor must obtain hardware evidence over SHA-384(canonical(data)),
+    padded as required by its TEE. AS must verify this binding, not merely sign
+    caller-supplied JSON. See docs/TRUSTEE.md for the pinned upstream protocol.
+    """
+    return {"dshpc": {"protocol": VERSION, "audience": policy["audience"],
+        "binding": key_binding(context, exchange_public, signing_public)}}
+
+
+def trustee_azure_evidence_v2(tee, evidence):
+    """Strict schema gate for an Azure-only AS ingress; not quote verification.
+
+    Apply this to the decoded evidence at the AS trust boundary as well as in
+    the supervisor. The upstream untagged enum otherwise permits v0 fallback,
+    and EAR-04 does not tell a relying party which evidence version was used.
+    """
+    require(tee in ("az-snp-vtpm", "az-tdx-vtpm") and isinstance(evidence, dict),
+            "trustee_azure_evidence_schema")
+    require(type(evidence.get("version")) is int and evidence["version"] == 2,
+            "trustee_azure_evidence_version")
+    fields = {"version", "tpm_quote", "hcl_report", "vcek" if tee == "az-snp-vtpm" else "td_quote"}
+    require(fields.issubset(evidence) and not (set(evidence) - fields - {"cc_eventlog"}) and
+            len(canonical(evidence)) <= MAX_JSON, "trustee_azure_evidence_schema")
+    for field in fields - {"version", "tpm_quote"}:
+        value = evidence[field]
+        require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", value),
+                "trustee_azure_evidence_encoding")
+    quote = evidence["tpm_quote"]
+    require(isinstance(quote, dict) and set(quote) == {"signature", "message", "pcrs"} and
+            all(isinstance(quote[field], str) and re.fullmatch(r"(?:[0-9a-f]{2})+", quote[field])
+                for field in ("signature", "message")) and
+            isinstance(quote["pcrs"], list) and 10 <= len(quote["pcrs"]) <= 24 and
+            all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in quote["pcrs"]),
+            "trustee_azure_evidence_quote")
+    eventlog = evidence.get("cc_eventlog")
+    require(eventlog is None or (isinstance(eventlog, str) and
+            re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", eventlog)), "trustee_azure_evidence_eventlog")
+    return evidence
+
+
+def trustee_attestation_request(context, exchange_public, signing_public, policy,
+                                tee_evidence, init_data_toml):
+    """Build Trustee 0.23.0 REST /attestation input for a site's TLS transport.
+
+    tee_evidence is the actual attester-produced JSON, never a dsHPC claim set.
+    No hardware collection, key release, policy upload or network call occurs.
+    """
+    check_policy(policy)
+    require(policy.get("verifier") == "trustee", "trustee_policy_verifier")
+    validate_context(context)
+    require(context["policy_digest"] == digest(policy), "trustee_context_policy")
+    require(isinstance(tee_evidence, dict) and tee_evidence, "trustee_evidence_schema")
+    if policy["trustee_tee"] in ("az-snp-vtpm", "az-tdx-vtpm"):
+        trustee_azure_evidence_v2(policy["trustee_tee"], tee_evidence)
+    require(isinstance(init_data_toml, str) and 0 < len(init_data_toml) <= MAX_JSON,
+            "trustee_init_data_schema")
+    encoded = base64.urlsafe_b64encode(canonical(tee_evidence)).rstrip(b"=").decode("ascii")
+    request = {"verification_requests": [{"tee": policy["trustee_tee"],
+        "evidence": encoded, "runtime_data": {"structured": trustee_runtime_data(
+            context, exchange_public, signing_public, policy)},
+        "runtime_data_hash_algorithm": "sha384",
+        "init_data": {"init_data_toml": init_data_toml}}],
+        "policy_ids": [policy["trustee_policy_id"]]}
+    require(len(canonical(request)) <= MAX_JSON, "trustee_request_size")
+    return request
+
+
+def _trustee_ec_key(jwk):
+    require(isinstance(jwk, dict) and jwk.get("kty") == "EC" and
+            jwk.get("crv") == "P-256" and jwk.get("alg", "ES256") == "ES256" and
+            jwk.get("use", "sig") == "sig" and "d" not in jwk and
+            jwk.get("key_ops", ["verify"]) == ["verify"], "trustee_jwk_type")
+    x, y = url64(jwk.get("x")), url64(jwk.get("y"))
+    require(len(x) == len(y) == 32, "trustee_jwk_strength")
+    try:
+        key = ec.EllipticCurvePublicNumbers(int.from_bytes(x, "big"),
+            int.from_bytes(y, "big"), ec.SECP256R1()).public_key()
+    except ValueError:
+        raise Denied("trustee_jwk_point") from None
+    return key
+
+
+def _trustee_claim(claims, path):
+    # Administrator-selected paths only; restricted JSON Pointer subset.
+    for part in path.split("/")[1:]:
+        require(isinstance(claims, dict) and part in claims, "trustee_claim_missing")
+        claims = claims[part]
+    return claims
+
+
+def _trustee_date(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
+        return False
+    try:
+        datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+        return True
+    except ValueError:
+        return False
+
+
+def _check_trustee_policy(policy):
+    require(policy.get("trustee_token_format") == TRUSTEE_TOKEN_FORMAT,
+            "trustee_policy_format")
+    for field in ("audience", "trustee_issuer", "trustee_build"):
+        require(isinstance(policy.get(field), str) and 1 <= len(policy[field]) <= 512,
+                "trustee_policy_identity")
+    require(policy["audience"].isascii() and all(ord(ch) >= 32 for ch in policy["audience"]),
+            "trustee_policy_audience")
+    require(isinstance(policy.get("trustee_policy_id"), str) and
+            ID.fullmatch(policy["trustee_policy_id"]), "trustee_policy_id")
+    jwks = policy.get("trustee_signing_jwks")
+    require(isinstance(jwks, dict) and set(jwks) == {"keys"} and
+            isinstance(jwks["keys"], list) and 1 <= len(jwks["keys"]) <= 8,
+            "trustee_policy_keys")
+    identities = []
+    for jwk in jwks["keys"]:
+        key = _trustee_ec_key(jwk)
+        identities.append(key.public_bytes(serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo))
+    require(len(set(identities)) == len(identities), "trustee_policy_duplicate_key")
+    require(isinstance(policy.get("trustee_init_data_digest"), str) and
+            re.fullmatch(r"(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})",
+                         policy["trustee_init_data_digest"]), "trustee_policy_init_data")
+    images = policy.get("trustee_workload_images")
+    require(isinstance(images, list) and 1 <= len(images) <= 32 and
+            all(isinstance(item, str) and len(item) <= 512 and
+                re.fullmatch(r"[A-Za-z0-9._:/-]+@sha256:[0-9a-f]{64}", item)
+                for item in images) and len(set(images)) == len(images) and
+            any(item.endswith("@" + policy["image_digest"]) for item in images),
+            "trustee_policy_images")
+    trust = policy.get("trustee_trust_claims")
+    require(isinstance(trust, dict) and set(trust) == {"hardware", "executables", "configuration"}
+            and all(isinstance(values, list) and values and
+                    all(type(value) is int and 1 <= value <= 31 for value in values)
+                    for values in trust.values()), "trustee_policy_trust_claims")
+    tee = policy.get("trustee_tee")
+    require(tee in ("tdx", "snp", "sgx", "az-snp-vtpm", "az-tdx-vtpm"), "trustee_policy_tee")
+    init_width = {"tdx": 96, "snp": 64, "sgx": 128,
+                  "az-snp-vtpm": 64, "az-tdx-vtpm": 64}[tee]
+    require(len(policy["trustee_init_data_digest"]) == init_width, "trustee_policy_init_data_width")
+    measured = policy.get("trustee_measurements")
+    mandatory = {
+        "tdx": {"/quote/body/mr_td", "/quote/body/mr_seam", "/quote/body/rtmr_1", "/quote/body/rtmr_2"},
+        "snp": {"/measurement"},
+        "sgx": {"/body/mr_enclave", "/body/mr_signer", "/body/isv_prod_id"},
+        "az-snp-vtpm": {"/measurement", "/tpm/pcr11"},
+        "az-tdx-vtpm": {"/quote/body/mr_td", "/quote/body/mr_seam", "/tpm/pcr11"}
+    }[tee]
+    require(isinstance(measured, dict) and mandatory.issubset(measured) and
+            len(measured) <= 32 and all(isinstance(path, str) and
+            re.fullmatch(r"(?:/[A-Za-z0-9_.-]+)+", path) and ".." not in path and
+            _trustee_measurement_value(tee, path, value) for path, value in measured.items()),
+            "trustee_policy_measurements")
+    if tee in ("tdx", "sgx", "az-tdx-vtpm"):
+        require(_trustee_date(policy.get("trustee_minimum_tcb_date")), "trustee_policy_tcb_date")
+    else:
+        tcb = policy.get("trustee_minimum_tcb")
+        require(isinstance(tcb, dict) and set(tcb) == {"bootloader", "microcode", "snp", "tee"} and
+                all(type(value) is int and 0 <= value <= 255 for value in tcb.values()),
+                "trustee_policy_tcb_svn")
+    if tee == "sgx":
+        svn = policy.get("trustee_sgx_minimum_svn")
+        require(isinstance(svn, dict) and set(svn) == {"isv_svn", "config_svn"} and
+                all(type(value) is int and 0 <= value <= 65535 for value in svn.values()),
+                "trustee_policy_sgx_svn")
+
+
+def _trustee_measurement_value(tee, path, value):
+    if not isinstance(value, str):
+        return False
+    if tee == "az-snp-vtpm" and path == "/measurement":
+        # Upstream Azure SNP emits the 48-byte launch measurement as standard
+        # base64, unlike the hex used by its ordinary SNP verifier.
+        return re.fullmatch(r"[A-Za-z0-9+/]{64}", value) is not None
+    if tee in ("az-snp-vtpm", "az-tdx-vtpm") and path.startswith("/tpm/"):
+        return bool(re.fullmatch(r"/tpm/pcr(?:[01][0-9]|2[0-3])", path) and
+                    re.fullmatch(r"[0-9a-f]{64}", value))
+    if tee == "sgx":
+        width = {"/body/mr_enclave": 64, "/body/mr_signer": 64,
+                 "/body/isv_prod_id": 4}.get(path)
+        return bool(re.fullmatch(r"[0-9a-f]{" + str(width) + "}", value) if width else
+                    re.fullmatch(r"(?:[0-9a-f]{2}){1,64}", value))
+    return re.fullmatch(r"[0-9a-f]{96}", value) is not None
+
+
+def _trustee_intel_tcb(hardware, policy):
+    require(hardware.get("tcb_status") == "UpToDate" and
+            hardware.get("collateral_expiration_status") == "0", "trustee_tcb_status")
+    tcb_date = hardware.get("tcb_date")
+    require(_trustee_date(tcb_date) and
+            tcb_date >= policy["trustee_minimum_tcb_date"], "trustee_tcb_date")
+    # Newer DCAP supplies the current level after a TD-preserving update.
+    if "tcb_status_current" in hardware or "tcb_date_current" in hardware:
+        current = hardware.get("tcb_date_current")
+        require(hardware.get("tcb_status_current") == "UpToDate" and
+                _trustee_date(current) and current >= policy["trustee_minimum_tcb_date"],
+                "trustee_current_tcb")
+
+
+def _trustee_sgx_uint(hardware, name, width):
+    value = _trustee_claim(hardware, "/body/" + name)
+    require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{" + str(width * 2) + "}", value),
+            "trustee_sgx_integer")
+    return int.from_bytes(bytes.fromhex(value), "little")
+
+
+class TrusteeVerifier(Verifier):
+    """Verify Trustee AS EAR-04 results against locally pinned trust anchors.
+
+    Trustee verifies vendor evidence/collateral; dsHPC checks its signed result
+    and preserves its own one-shot authorization, minimisation and result gates.
+    No embedded key, token-selected URL or unverified runtime image is trusted.
+    """
+    name = "trustee"
+    hardware = True
+
+    def verify(self, evidence, context, policy, now):
+        _check_trustee_policy(policy)
+        token = evidence.get("token")
+        require(isinstance(token, str) and len(token) <= 65536, "trustee_jwt_size")
+        parts = token.split(".")
+        require(len(parts) == 3, "trustee_jwt_parts")
+        header, claims = json_load(url64(parts[0])), json_load(url64(parts[1]))
+        require(isinstance(header, dict) and isinstance(claims, dict) and
+                header.get("alg") == "ES256" and header.get("typ", "JWT") == "JWT" and
+                not (set(header) - {"alg", "typ", "jwk"}), "trustee_jwt_header")
+        # Upstream embeds its signer JWK. It identifies a locally pinned key;
+        # its optional x5c/x5u fields neither establish trust nor trigger fetches.
+        key = _trustee_ec_key(header.get("jwk"))
+        encoded_key = key.public_bytes(serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo)
+        allowed = [_trustee_ec_key(item).public_bytes(serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo)
+            for item in policy["trustee_signing_jwks"]["keys"]]
+        require(encoded_key in allowed, "trustee_signer_untrusted")
+        signature = url64(parts[2])
+        require(len(signature) == 64, "trustee_jwt_signature")
+        key.verify(utils.encode_dss_signature(int.from_bytes(signature[:32], "big"),
+            int.from_bytes(signature[32:], "big")),
+            (parts[0] + "." + parts[1]).encode("ascii"), ec.ECDSA(hashes.SHA256()))
+        require(claims.get("iss") == policy["trustee_issuer"] and
+                claims.get("eat_profile") == TRUSTEE_PROFILE and
+                claims.get("ear_verifier_id") == {"developer": "https://confidentialcontainers.org",
+                    "build": policy["trustee_build"]}, "trustee_issuer_profile")
+        require(type(claims.get("iat")) is int and type(claims.get("exp")) is int and
+                now - limits(policy)["max_evidence_age"] <= claims["iat"] <= now + 5 and
+                now < claims["exp"] and 0 < claims["exp"] - claims["iat"] <= 3600,
+                "trustee_jwt_freshness")
+        require("nbf" not in claims or (type(claims["nbf"]) is int and claims["nbf"] <= now + 5),
+                "trustee_jwt_not_before")
+        submods = claims.get("submods")
+        require(isinstance(submods, dict) and set(submods) == {"cpu0"} and
+                isinstance(submods["cpu0"], dict), "trustee_cpu_only")
+        cpu = submods["cpu0"]
+        require(claims.get("ear_status") == "affirming" and cpu.get("ear_status") == "affirming" and
+                cpu.get("ear_appraisal_policy_ids") == [policy["trustee_policy_id"]],
+                "trustee_appraisal_policy")
+        vector = cpu.get("ear_trustworthiness_vector")
+        require(isinstance(vector, dict) and all(type(value) is int and -32 <= value <= 31
+                for value in vector.values()), "trustee_trust_vector")
+        require(all(type(vector.get(name)) is int and vector[name] in values
+                for name, values in policy["trustee_trust_claims"].items()), "trustee_trust_claims")
+        attester, verified = cpu.get("ear_attester_claims"), cpu.get("ear_verifier_claims")
+        require(isinstance(attester, dict) and isinstance(verified, dict), "trustee_claims_schema")
+        require(attester.get("tee") == policy["trustee_tee"], "trustee_tee")
+        expected = trustee_runtime_data(context, evidence["exchange_public"], evidence["signing_public"], policy)
+        require(verified.get("runtime_data") == expected, "trustee_runtime_binding")
+        require(attester.get("init_data") == policy["trustee_init_data_digest"], "trustee_init_data")
+        init = verified.get("init_data")
+        require(isinstance(init, dict) and isinstance(init.get("agent_policy_claims"), dict),
+                "trustee_workload_policy")
+        containers = init["agent_policy_claims"].get("containers")
+        require(isinstance(containers, list) and 1 <= len(containers) <= 32, "trustee_containers")
+        images = [_trustee_claim(item, "/OCI/Annotations/io.kubernetes.cri.image-name")
+                  for item in containers]
+        require(all(isinstance(item, str) for item in images) and
+                sorted(images) == sorted(policy["trustee_workload_images"]), "trustee_workload_images")
+        hardware = attester.get("claims")
+        require(isinstance(hardware, dict), "trustee_hardware_claims")
+        for path, expected_value in policy["trustee_measurements"].items():
+            require(_trustee_claim(hardware, path) == expected_value, "trustee_measurement")
+        tee = policy["trustee_tee"]
+        if tee in ("tdx", "az-tdx-vtpm"):
+            require(_trustee_claim(hardware, "/td_attributes/debug") is False,
+                    "trustee_debug_enabled")
+            _trustee_intel_tcb(hardware, policy)
+        elif tee == "sgx":
+            _trustee_intel_tcb(hardware, policy)
+            flags = _trustee_sgx_uint(hardware, "attributes.flags", 8)
+            require(flags & 1 and not (flags & 2) and flags & 0x80,
+                    "trustee_sgx_debug_or_unbound_config")
+            for name, minimum in policy["trustee_sgx_minimum_svn"].items():
+                require(_trustee_sgx_uint(hardware, name, 2) >= minimum, "trustee_sgx_svn")
+            require(_trustee_claim(hardware, "/body/config_id") == policy["trustee_init_data_digest"],
+                    "trustee_sgx_config")
+            report_data = hashlib.sha384(canonical(expected)).hexdigest() + "00" * 16
+            require(attester.get("report_data") == report_data and
+                    _trustee_claim(hardware, "/body/report_data") == report_data,
+                    "trustee_sgx_report_data")
+        else:
+            azure = tee == "az-snp-vtpm"
+            require((hardware.get("policy_debug_allowed") == "false" and
+                     hardware.get("policy_migrate_ma") == "false") if azure else
+                    (hardware.get("policy_debug_allowed") is False and
+                     hardware.get("policy_migrate_ma") is False), "trustee_debug_migration")
+            for name, minimum in policy["trustee_minimum_tcb"].items():
+                value = hardware.get("reported_tcb_" + name)
+                if azure:
+                    require(isinstance(value, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", value),
+                            "trustee_tcb_svn")
+                    value = int(value)
+                require(type(value) is int and minimum <= value <= 255, "trustee_tcb_svn")
+        if tee in ("az-snp-vtpm", "az-tdx-vtpm"):
+            tpm = hardware.get("tpm")
+            # Upstream 0.23.0 checks InitData against vector position 8, while
+            # emitting PCR names from the quote selection. Requiring 0..8
+            # avoids sparse-selection ambiguity; PCR11 pins the guest image.
+            require(isinstance(tpm, dict) and len(tpm) <= 24 and
+                    {"pcr%02d" % index for index in range(9)}.union({"pcr11"}).issubset(tpm) and
+                    all(re.fullmatch(r"pcr(?:[01][0-9]|2[0-3])", name) and
+                        isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+                        for name, value in tpm.items()), "trustee_azure_pcr_selection")
+            require(tpm["pcr08"] == policy["trustee_init_data_digest"], "trustee_azure_init_pcr")
+            require(attester.get("report_data") == hashlib.sha384(canonical(expected)).hexdigest(),
+                    "trustee_azure_report_data")
+        require(not policy.get("require_gpu", False), "gpu_attestation_not_implemented")
+        return {"verifier": self.name, "hardware": True, "tee": policy["trustee_tee"],
+            "image_digest": policy["image_digest"], "token_format": TRUSTEE_TOKEN_FORMAT,
+            "policy_id": policy["trustee_policy_id"], "signer_sha256": hashlib.sha256(encoded_key).hexdigest()}
+
+
+VERIFIERS = {item.name: item for item in (SimulatedVerifier, GoogleConfidentialSpaceVerifier,
+                                        TrusteeVerifier, AmdSevSnpVerifier)}
 
 
 def register_verifier(name, factory):
@@ -482,6 +820,8 @@ def check_policy(policy):
         require(not (policy.get("production", True) and policy["verifier"] == "simulated"),
                 "simulated_refused_in_production")
         require(not policy.get("require_gpu", False), "gpu_attestation_not_implemented")
+        if policy["verifier"] == "trustee":
+            _check_trustee_policy(policy)
         if policy["verifier"] == "google-confidential-space-tdx":
             require(isinstance(policy.get("audience"), str) and 1 <= len(policy["audience"]) <= 512,
                     "policy_audience")

@@ -1,0 +1,66 @@
+{
+  "iss": "https://trustee.example.test",
+  "eat_profile": "tag:github.com,2024:confidential-containers/Trustee",
+  "iat": 0,
+  "exp": 300,
+  "ear_verifier_id": {
+    "developer": "https://confidentialcontainers.org",
+    "build": "attestation-service 0.23.0"
+  },
+  "ear_status": "affirming",
+  "submods": {
+    "cpu0": {
+      "ear_status": "affirming",
+      "ear_appraisal_policy_ids": [
+        "dshpc_test_v1"
+      ],
+      "ear_trustworthiness_vector": {
+        "hardware": 2,
+        "executables": 3,
+        "configuration": 2,
+        "file-system": 0,
+        "instance-identity": 0,
+        "runtime-opaque": 0,
+        "storage-opaque": 0,
+        "sourced-data": 0
+      },
+      "ear_attester_claims": {
+        "tee": "tdx",
+        "init_data": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "report_data": "SYNTHETIC_NOT_A_HARDWARE_QUOTE",
+        "claims": {
+          "td_attributes": {
+            "debug": false
+          },
+          "tcb_status": "UpToDate",
+          "collateral_expiration_status": "0",
+          "tcb_date": "2026-11-01T00:00:00Z",
+          "quote": {
+            "body": {
+              "mr_td": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "mr_seam": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "rtmr_1": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+              "rtmr_2": "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222"
+            }
+          }
+        }
+      },
+      "ear_verifier_claims": {
+        "runtime_data": {},
+        "init_data": {
+          "agent_policy_claims": {
+            "containers": [
+              {
+                "OCI": {
+                  "Annotations": {
+                    "io.kubernetes.cri.image-name": "registry.example.test/dshpc/supervisor@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

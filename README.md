@@ -59,6 +59,14 @@ restrictive security context and no service-account token. A backend must
 prove the requested isolation contract or fail closed; unit tests do not
 replace live platform isolation tests.
 
+Optional standard integrations are available without changing the analyst API:
+[scheduler templates](inst/schedulers/README.md) for PBS/Torque, SGE/UGE, LSF,
+HTCondor and AWS Batch; [pinned pipeline runners](docs/PIPELINE_RUNNERS.md) for
+Nextflow, Snakemake and MONAI Application Packages;
+[Trustee attestation](docs/TRUSTEE.md); and
+[signed Workflow Run RO-Crate/in-toto/SLSA provenance](docs/PROVENANCE.md).
+They install or contact no engine, scheduler, cloud service or signer by default.
+
 ## Integrity, delegation and confidentiality
 
 Registered output includes a content SHA-256, verified before reuse and
