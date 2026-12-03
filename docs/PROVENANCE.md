@@ -97,20 +97,23 @@ The following is **installed domain-package code**, not an analyst script:
 signer <- dsHPC::ds_provenance_signer(
   private_key_file = site_provenance_key,
   builder_id = "https://research.example.org/builders/dshpc",
-  python = site_python)
+  python = site_python
+)
 
 # Only after domain authorization and terminal job/publication reconciliation:
 dsHPC::ds_export_provenance(
   job_id = private_job_id, destination = new_private_export_directory,
   required_label = "dsImaging", signer = signer,
-  public_parameters = list(), publication_step = completed_publication_index)
+  public_parameters = list(), publication_step = completed_publication_index
+)
 
 dsHPC::ds_verify_provenance(
   directory = new_private_export_directory,
   public_key_file = independently_trusted_public_key,
   python = site_python,
   expected_builder = "https://research.example.org/builders/dshpc",
-  artifacts = c(output_001 = authorized_registered_output_path))
+  artifacts = c(output_001 = authorized_registered_output_path)
+)
 ```
 
 Both job and publication exports use the same API; omit `publication_step` for

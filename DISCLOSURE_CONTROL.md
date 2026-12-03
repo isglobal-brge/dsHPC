@@ -1,7 +1,7 @@
 # dsHPC disclosure-control contract
 
-Reviewed: 2026-09-23. This document describes the analyst-facing DataSHIELD
-boundary in dsHPC 0.4.0. It is a release invariant, not a claim that every
+Version 0.5.0, reviewed 3 December 2026. This document describes the
+analyst-facing DataSHIELD boundary. It is a release invariant, not a claim that every
 domain package consuming a server-side object is automatically disclosure-safe.
 
 ## Shared knowledge model
@@ -240,3 +240,66 @@ execution transfers ciphertext and releases per-job keys only through an
 explicit attestation policy; simulated evidence establishes no confidentiality
 and is refused in production. Neither encryption nor real attestation makes
 individual-level outputs safe for analysts or overrides a site's transfer policy.
+
+## Method-by-method boundary and defaults
+
+| Allowlisted methods | Released information |
+| --- | --- |
+| `hpcCapabilitiesDS` | Safe feature/protocol availability, never backend paths or credentials |
+| `hpcTrackingListDS`, `hpcTrackingStatusDS` | Public root ID, queued/running/terminal state, terminal flag and neutral kind; paging permits exact logical workflow enumeration |
+| `hpcTrackingOutputsDS` | At most fixed `output_001` server object and `output_002` summary aliases |
+| `hpcTrackingResultDS` | Readiness and optional closed count-only summary; no `server_reusable` values |
+| `hpcTrackingAssignOutputDS` | ASSIGN acknowledgement; opaque reference stays server-side |
+| `hpcJobReferenceDS` | Transferable secret capability only after private-job authorization; never treat it as a public tracking ID |
+| `hpcStatusDS`, `hpcOutputsDS`, `hpcResultDS` | Authorized job status, permitted descriptors and controlled results; raw `job_` IDs do not authorize access |
+| `hpcLogsDS` | Empty vector after authorization; no runner log lines |
+| `hpcUnitInitDS`, `hpcUnitDestroyDS` | ASSIGN acknowledgement; selection of a platform-authorized unit stays in the session |
+| `hpcAdminListDS`, `hpcAdminCancelDS` | Node-wide operator job information/cancellation only after admin authentication |
+
+Count summaries use `nfilter.subset`, falling back to `default.nfilter.subset`
+then 3, with a hard floor of 3. Counts below that floor are missing; larger
+counts round down to a power of two, bounded below by the floor. A safe flag
+alone cannot authorize arbitrary JSON. This deliberately coarser cross-session
+summary protects workflow reuse; domain statistics remain with dsBase.
+For patient tables, dsBase defaults are `nfilter.tab = 3`, `nfilter.subset = 3`,
+`nfilter.glm = 0.33`, `nfilter.levels.max = 40`,
+`nfilter.levels.density = 0.33` and `nfilter.string = 80`.
+Those statistical gates belong to the consuming package, not the SDK runner.
+
+## Optional admin key and rotation
+
+Administration is disabled by default. The optional key is a node-wide bearer
+secret accepted over the ordinary DataSHIELD transport. Anyone holding it can
+list/cancel jobs node-wide; use an operator-only profile and exclude these methods
+from analyst profiles when possible.
+
+Prefer `dshpc.admin_key_file` / `DSHPC_ADMIN_KEY_FILE` over plaintext configuration.
+The file is regular, non-symlink, mode 0600 and at most 16 KiB. JSON contains
+`schema_version: 1` and `keys`, an array of one or two entries with a lowercase
+64-hex `sha256` digest of the raw UTF-8 key. Optional `expires_at` uses UTC
+`YYYY-MM-DDTHH:MM:SSZ`. Invalid or expired configuration fails closed. Rotate by
+atomically replacing the file with old/new hashes, setting an expiry on the old
+key, privately delivering the new key and then removing the old entry. Each
+request rereads the file. The file takes precedence over `dshpc.admin_key`.
+
+The compiled verifier compares two fixed-size digests in constant time, including
+during rotation. Authentication defaults to 60 attempts per minute across the
+node (`dshpc.admin_auth_limit`). Never include keys in URLs, job specs, analyst
+examples, logs or public references. dsImaging's separate administrative methods
+currently use only plaintext `dshpc.admin_key`; this hash file does not enable them.
+
+## Independent analyst review
+
+An adversarial review through the actual DSLite method allowlists verified that
+raw job IDs and forged B64 capabilities were denied, keyless administration
+failed closed, logs returned no data, and all five shared methods were blocked
+by `"scoped"`. Shared imaging outputs returned no client values; a second analyst
+could observe roots and assign an opaque reference only as the documented shared
+policy permits. Literal guards and the absence of generic submission in the
+allowlist blocked code/parameter injection.
+
+The review reported no high or medium analyst-disclosure issue. It explicitly
+confirmed the node-wide workflow-existence/count channel and bearer-key authority.
+It did not test a malicious worker, real attestation, live platform principal
+mapping/allowlists, concurrency races or garbage collection under sustained load.
+Platform deployment and trusted consumer validation remain essential boundaries.

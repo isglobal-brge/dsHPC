@@ -5,3 +5,13 @@
 ^[.]gitignore$
 (^|/)__pycache__($|/)
 [.]py[co]$
+
+^_pkgdown[.]yml$
+
+^site$
+
+^pkgdown$
+
+^vignettes/.*[.]orig$
+
+^tools/articles$

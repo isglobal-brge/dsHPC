@@ -1,3 +1,25 @@
+# dsHPC 0.5.0: migration by role
+
+* **Domain developer:** replace hand-built runner YAML and encoded submission
+  lists with `ds_runner()`, typed contracts, `register_dshpc_runner()`, `ds_job()`
+  and `ds_submit()`. Declare immutable inputs with `ds_input_file()`; use static
+  argv/request-v1 scripts. Shell/inline interpreters and session placeholder
+  steps fail closed. v2 publishers separate validation from idempotent commit.
+* **Administrator:** use an operator-owned `DSHPC_CONFIG_FILE` and supervised
+  worker; autostart is off. Keep SQLite/WAL on one control host and synchronize
+  allowlists, removing `c`/`list` aliases. Preserve old runtimes until jobs drain.
+  Protect outputs with hashes; old unsealed artifacts cannot silently be reused.
+* **Node policy:** shared tracking is the default and exposes logical workflow
+  existence/count/state to co-tenants. Scoped mode disables the whole shared API.
+  Optional admin authority is node-wide; use a private rotating hash file and
+  operator-only method profile. Per-owner accounting is not authentication.
+* **Analyst:** submit with a domain client, observe logical public tracking IDs
+  with dsHPCClient, and reauthorize resources before reuse. An opaque output
+  assignment never downloads a table. Terminal state alone does not mean success.
+* **Optional integrations:** scheduler templates, Trustee, pinned workflow engines
+  and private signed provenance extend the existing runtime; they neither install
+  dependencies automatically nor establish real hardware acceptance.
+
 # dsHPC 0.5.0 (unreleased)
 
 * Added optional external-backend scheduler templates for PBS/Torque, SGE/UGE,

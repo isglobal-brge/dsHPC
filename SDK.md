@@ -4,8 +4,7 @@ The SDK runs inside an installed, trusted DataSHIELD server package. Exported
 R builders are **not** remotely callable DataSHIELD methods. Domain packages
 authorize scientific operations, minimise inputs, validate scientific output
 and control every analyst-facing result. dsHPC owns durable execution,
-resource limits, integrity checks and observation. See the executable
-vignette `runner-in-ten-minutes` for a small synthetic example.
+resource limits, integrity checks and observation. See the [runner article](vignettes/articles/runner-in-ten-minutes.Rmd) for a small synthetic example.
 
 ## Write a runner, register, submit, observe
 
@@ -13,7 +12,9 @@ An ordinary installed Python script reads a versioned JSON request and writes
 declared output files. It needs no scheduler, database, key or credentials API:
 
 ```python
-import argparse, csv, json
+import argparse
+import csv
+import json
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -34,9 +35,12 @@ executable/image can run. This example uses an explicitly approved Python:
 
 ```r
 qc <- dsHPC::ds_runner(
-  "dsExample_qc", command = "/opt/dsexample/bin/python",
-  args = c(system.file("runners", "qc.py", package = "dsExample"),
-           "--request", "{request_file}", "--output", "{output_dir}"),
+  "dsExample_qc",
+  command = "/opt/dsexample/bin/python",
+  args = c(
+    system.file("runners", "qc.py", package = "dsExample"),
+    "--request", "{request_file}", "--output", "{output_dir}"
+  ),
   params = list(threshold = dsHPC::ds_param("number", min = 0, max = 1)),
   inputs = list(table = dsHPC::ds_input("table")),
   outputs = list(metrics = dsHPC::ds_output("metrics.json", "json", "qc_v1")),
@@ -54,7 +58,8 @@ job <- dsHPC::ds_job(
   label = "dsExample", visibility = "global",
   steps = list(dsHPC::ds_step_run_artifact("dsExample_qc",
     params = list(threshold = 0.5),
-    artifacts = list(table = dsHPC::ds_input_file(authorized_csv, "table"))))
+    artifacts = list(table = dsHPC::ds_input_file(authorized_csv, "table"))
+  ))
 )
 handle <- dsHPC::ds_submit(job, session_env = owner_env)
 # The domain retains the private handle. Only its tracking_id is public.
@@ -103,11 +108,16 @@ client summaries remain closed, suppression/bucketing-controlled counts.
 
 ```r
 pipeline <- dsHPC::ds_pipeline(list(
-  dsHPC::ds_pipeline_node("qc",
-    dsHPC::ds_step_run_artifact("dsExample_qc", params = list(threshold = 0.5),
-      artifacts = list(table = dsHPC::ds_input_file(authorized_csv, "table")))),
+  dsHPC::ds_pipeline_node(
+    "qc",
+    dsHPC::ds_step_run_artifact("dsExample_qc",
+      params = list(threshold = 0.5),
+      artifacts = list(table = dsHPC::ds_input_file(authorized_csv, "table"))
+    )
+  ),
   dsHPC::ds_pipeline_node("consume", dsHPC::ds_step_run_artifact("dsExample_consume"),
-    inputs = list(metrics = dsHPC::ds_output_ref("qc", "metrics")))
+    inputs = list(metrics = dsHPC::ds_output_ref("qc", "metrics"))
+  )
 ))
 ```
 
@@ -129,7 +139,8 @@ callback; dsHPC does not promise exactly-once domain side effects.
 dsHPC::register_dshpc_publisher("example_metrics",
   fn = function(context, outputs) {
     asset <- commit_domain_asset(outputs$metrics$path,
-      idempotency_key = context$publication_key)
+      idempotency_key = context$publication_key
+    )
     dsHPC::ds_publication(asset$id)
   },
   interface = "v2",
@@ -140,7 +151,8 @@ dsHPC::register_dshpc_publisher("example_metrics",
 publish <- dsHPC::ds_step_publish("example_metrics",
   outputs = list(metrics = dsHPC::ds_output("metrics.json", "json", "qc_v1")),
   config = list(collection = authorized_collection_id),
-  publisher_package = "dsExample")
+  publisher_package = "dsExample"
+)
 ```
 
 Append `publish` after computation in a linear job. `context` contains
@@ -162,63 +174,26 @@ runs an explicit R fake in-process, hashes declared output, then deletes its
 temporary directory. It does not submit work or test OS/backend isolation:
 
 ```r
-dsHPC::ds_test_runner(qc, params = list(threshold = 0.5),
+dsHPC::ds_test_runner(qc,
+  params = list(threshold = 0.5),
   artifacts = list(table = dsHPC::ds_input_file(synthetic_csv, "table")),
   execute = function(request, output_dir) {
     jsonlite::write_json(list(rows = 3L),
-      file.path(output_dir, "metrics.json"), auto_unbox = TRUE)
-  })
+      file.path(output_dir, "metrics.json"),
+      auto_unbox = TRUE
+    )
+  }
+)
 ```
 
 Use a normal supervised worker for subprocess and backend integration. A fake
 cannot establish container isolation or TEE confidentiality. Production
 confidential execution never accepts the simulated attestation verifier.
 
-## Exact dsImaging migration
+## Migration
 
-The concurrent dsImaging 0.7.0 work continues against the compatibility API.
-Its later SDK migration should make these changes in order:
-
-1. Replace `.write_runner_yaml()` calls from
-   `.register_imaging_analysis_runners()`/`.register_radiomics_runners()` with
-   `register_dshpc_runner()`. Registration must originate in the installed
-   dsImaging namespace so ownership is recorded. An old unowned definition can
-   be claimed only when identical; changed definitions require an explicit
-   operator migration. Do not silently overwrite another package's runner.
-2. Replace copied `.imaging_job()` and step-list builders with `ds_job()`,
-   `ds_step_run_artifact()`, `ds_step_emit()` and the appropriate publication
-   builder. Replace `.dsr_encode(job)` submission with
-   `ds_submit(job, session_env = owner_env, ...)`. Existing
-   `hpcSubmitInternal(job, ...)` also accepts the decoded list. Preserve
-   explicit tracking_id/role/finalize and cohort derivation fingerprints.
-3. For each runner, declare parameter schemas (profile enum, booleans,
-   bounded thresholds and positive sizes); adopt a static script/module and
-   `request_v1`. Remove dependence on `DSHPC_CFG_*`, interpolated shell text,
-   command/env logs and inherited session options. Legacy `argv_v1` still
-   accepts only finite bounded primitive scalar values; nested settings and
-   vectors need an explicit file/input contract or a domain-owned scalar ID.
-4. Resolve resource/image/mask/profile paths in dsImaging after authorization.
-   Pass minimal immutable files through `artifacts = list(name = ds_input_file(...))`.
-   Crop/minimise inside dsImaging before staging and use per-job pseudonyms.
-   Declare typed input/output kinds, required files and scientific schema IDs.
-   Keep patient rosters and private input identities off analyst responses.
-5. Migrate imaging publishers individually to `interface = "v2"`, a separate
-   validator and idempotent domain commit. The validator must preserve complete
-   patient/collection coverage, current admission and profile/model provenance.
-   Return only an opaque asset ID with `ds_publication()`. Legacy v1 publishers
-   continue to work until each domain callback is migrated and tested.
-6. Preserve fresh Resource authorization when reconnecting and consuming output
-   references. Keep cohort-level reuse rules; an immutable fingerprint is not
-   authorization and does not permit cross-study/per-image cache sharing.
-   Missing or changed content hashes prevent reuse. Do not interpret
-   `server_reusable` as `client_safe` or return feature rows from the SDK.
-7. Pin and test the administrator worker configuration/runtime revision before
-   rollout. Autostart defaults off; session options do not configure a separate
-   production worker. Drain old sealed jobs before incompatible registry/runtime
-   changes. Revalidate actual DataSHIELD profile allowlists after upgrades.
-
-No new analyst YAML, runner, job-spec, image, mount or key argument is required.
-The analyst client stays an observer; domain clients own scientific operations.
+See [NEWS](NEWS.md) for the 0.5.0 migration checklist. dsImaging 0.7.0 uses
+the typed SDK, request-v1 runners and validated v2 publication.
 
 ## Optional standard integrations in unreleased 0.5.0
 

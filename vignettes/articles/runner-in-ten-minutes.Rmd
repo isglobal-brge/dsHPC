@@ -1,0 +1,37 @@
+---
+title: "A runner in ten minutes"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{A runner in ten minutes}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+This developer article describes code inside an installed server package,
+separately from analyst tutorials. The README contains the minimal runner and its
+in-process test; `inst/examples/sdk/metrics.py` contains the Python implementation.
+
+1. Authorize the requested Resource in the domain's DataSHIELD method.
+2. Minimize the input and declare its immutable file with `ds_input_file()`.
+3. Describe parameters and ports with `ds_runner()`, `ds_param()`, `ds_input()`
+   and `ds_output()`; register from the installed domain namespace with
+   `register_dshpc_runner()`.
+4. Exercise contracts with `ds_test_runner()`. Its explicit fake checks staging
+   and hashes without a worker; separately test the installed subprocess.
+5. Compose `ds_job()` and `ds_step_run_artifact()`, then `ds_submit()` with the
+   authorized session environment. Keep the private handle in trusted code.
+6. Validate scientific schema and exact participant membership in a v2 publisher.
+   Its commit uses the publication key for idempotency and returns `ds_publication()`.
+7. Release only public tracking IDs. Reusable objects stay server-side; any
+   aggregate still needs the domain's disclosure gate.
+
+Valid JSON and confined output paths do not prove scientific correctness. The
+schema identifier names your contract; the separate validator enforces it.
+Whole-job reuse requires immutable inputs and a sealed runtime identity; a cache
+fingerprint is not authorization. Named DAG ports use `ds_output_ref()`.
+
+Scheduler templates, pinned Nextflow/Snakemake/MONAI Application Package runners,
+Trustee and private RO-Crate/in-toto provenance use these same contracts. None
+bypasses publication or disclosure control. The in-process test does not establish
+OS isolation or hardware confidentiality. See the source repository's SDK guide
+for the full publication and pipeline examples.

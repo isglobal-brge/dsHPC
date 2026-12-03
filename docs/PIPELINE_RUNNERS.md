@@ -80,14 +80,17 @@ is involved.
 ```r
 bundle <- dsHPC::ds_pipeline_bundle(
   system.file("workflows", "qc", package = "dsExample"),
-  c("main.nf", "nextflow.config", "modules/qc.nf"))
-runner <- dsHPC::ds_pipeline_runner("dsExample_qc", kind = "nextflow",
+  c("main.nf", "nextflow.config", "modules/qc.nf")
+)
+runner <- dsHPC::ds_pipeline_runner("dsExample_qc",
+  kind = "nextflow",
   version = "24.10.4", image = workflow_image, bundle = bundle,
   entrypoint = "main.nf", executable = "/opt/nextflow/nextflow",
   params = list(scale = dsHPC::ds_param("number", min = 1, max = 10)),
   inputs = list(table = dsHPC::ds_input("table")),
   outputs = list(metrics = dsHPC::ds_output("metrics.json", "json", "qc_v1")),
-  resources = list(memory_mb = 1024L, cpu_slots = 1L), timeout_secs = 60)
+  resources = list(memory_mb = 1024L, cpu_slots = 1L), timeout_secs = 60
+)
 dsHPC::register_dshpc_runner(runner)
 ```
 

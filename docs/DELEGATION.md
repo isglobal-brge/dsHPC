@@ -196,10 +196,13 @@ accepted in this release's local validation.
 A domain authorizes and prepares each file before constructing a descriptor:
 
 ```r
-roi <- dsHPC::ds_delegation_input(cropped_file, kind = "image",
-  minimised = TRUE, crop = list(origin = c(10, 20, 30), size = c(32, 32, 16)))
+roi <- dsHPC::ds_delegation_input(cropped_file,
+  kind = "image",
+  minimised = TRUE, crop = list(origin = c(10, 20, 30), size = c(32, 32, 16))
+)
 step <- dsHPC::ds_step_run_artifact("domain_roi_runner",
-  params = list(scale = 2L), artifacts = list(image = roi))
+  params = list(scale = 2L), artifacts = list(image = roi)
+)
 ```
 
 The helper records a declared ROI and content digest; it does not crop, anonymise

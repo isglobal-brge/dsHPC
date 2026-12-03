@@ -1,0 +1,82 @@
+url: https://isglobal-brge.github.io/dsHPC/
+template:
+  bootstrap: 5
+destination: site
+reference:
+- title: 'Developer: typed SDK and publication'
+  contents:
+  - ds_delegation_input
+  - ds_export_provenance
+  - ds_job
+  - ds_pipeline
+  - ds_pipeline_bundle
+  - ds_pipeline_node
+  - ds_pipeline_runner
+  - ds_provenance_signer
+  - ds_runner
+  - ds_step_publish
+  - ds_steps
+  - ds_submit
+  - ds_verify_provenance
+  - register_dshpc_publisher
+  - register_dshpc_runner
+- title: 'Developer: runtime and integration'
+  contents:
+  - DsHpcUnitResourceClient
+  - DsHpcUnitResourceResolver
+  - cancel_jobs_by_tag
+  - count_active_jobs
+  - dshpc-options
+  - get_job_output_ref
+  - get_owner_id
+  - hpcListInternal
+  - hpcLoadOutputInternal
+  - hpcRuntimeIdentityInternal
+  - hpcSchedulerStatusInternal
+  - hpcStatusInternal
+  - hpcStudioInternal
+  - hpcSubmitInternal
+  - hpcTrackingCreateInternal
+  - hpcTrackingFinishInternal
+  - hpcTrackingForJobInternal
+  - hpcTrackingPublishOutputInternal
+  - hpcTrackingPublishReferenceInternal
+  - hpcTrackingResolveOutputInternal
+  - hpcTrackingStatusInternal
+  - hpcUnitSelectionInternal
+  - query_failed_jobs
+  - query_jobs_by_tag
+- title: 'Operator: optional administration'
+  contents:
+  - hpcAdminCancelDS
+  - hpcAdminListDS
+- title: 'DataSHIELD: tracking and assignment methods'
+  contents:
+  - hpcCapabilitiesDS
+  - hpcJobReferenceDS
+  - hpcLogsDS
+  - hpcOutputsDS
+  - hpcResultDS
+  - hpcStatusDS
+  - hpcTrackingAssignOutputDS
+  - hpcTrackingListDS
+  - hpcTrackingOutputsDS
+  - hpcTrackingResultDS
+  - hpcTrackingStatusDS
+  - hpcUnitDestroyDS
+  - hpcUnitInitDS
+- title: 'Administrator: scheduler templates'
+  contents:
+  - hpcSchedulerTemplate
+- title: Local integration and compatibility methods
+  desc: Exports outside the analyst method allowlist; consult each method contract.
+  contents:
+  - hpcListDS
+  - hpcLoadOutputDS
+  - hpcSchedulerStatusDS
+  - hpcStudioDS
+  - hpcSubmitDS
+articles:
+- title: Develop server packages
+  contents:
+  - articles/runner-in-ten-minutes
