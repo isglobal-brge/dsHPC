@@ -216,7 +216,7 @@ ds_test_runner <- function(runner, params = list(), artifacts = list(), execute)
 
 .sdk_regular_file <- function(path) {
   if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path) ||
-      !file.exists(path) || !file_test("-f", path) || dir.exists(path) ||
+      !file.exists(path) || !utils::file_test("-f", path) || dir.exists(path) ||
       grepl("(^|[/\\\\])\\.\\.([/\\\\]|$)|[\r\n]", path))
     stop("A regular input/output file is required.", call. = FALSE)
   parent <- path
@@ -227,6 +227,9 @@ ds_test_runner <- function(runner, params = list(), artifacts = list(), execute)
     if (identical(next_parent, parent) || identical(parent, ".")) break
     parent <- next_parent
   }
+  identity <- .Call(C_dshpc_file_identity, path)
+  if (!isTRUE(identity$regular) || !identical(as.numeric(identity$nlink), 1))
+    stop("Input/output files must be regular files with one link.", call. = FALSE)
   normalizePath(path, winslash = "/", mustWork = TRUE)
 }
 
@@ -322,14 +325,8 @@ ds_test_runner <- function(runner, params = list(), artifacts = list(), execute)
   if (!dir.exists(input_dir) || .dshpc_path_is_symlink(input_dir))
     stop("Input staging directory is unavailable.", call. = FALSE)
   root <- normalizePath(input_dir, winslash = "/", mustWork = TRUE)
-  manifest_file <- file.path(root, "inputs.json")
-  manifest <- if (file.exists(manifest_file)) {
-    .sdk_regular_file(manifest_file)
-    tryCatch(jsonlite::fromJSON(manifest_file, simplifyVector = FALSE),
-      error = function(e) stop("Invalid staged input manifest.", call. = FALSE))
-  } else list()
-  inputs <- list()
-  for (name in names(contracts)) {
+  sources <- list()
+  for (name in names(artifacts)) {
     contract <- contracts[[name]]
     artifact <- artifacts[[name]]
     if (!is.null(artifact)) {
@@ -357,7 +354,24 @@ ds_test_runner <- function(runner, params = list(), artifacts = list(), execute)
             stop("Invalid crop minimisation declaration.", call. = FALSE)
         }
       }
-      source <- .sdk_regular_file(artifact$path)
+      sources[[name]] <- .sdk_regular_file(artifact$path)
+    }
+  }
+  # Check the whole planned tree before reading manifests, hashing sources, or
+  # making any copies. Per-source checks would miss aggregate byte/count limits.
+  .dshpc_assert_artifact_budget(c(root, unname(unlist(sources))), "input")
+  manifest_file <- file.path(root, "inputs.json")
+  manifest <- if (file.exists(manifest_file)) {
+    .sdk_regular_file(manifest_file)
+    tryCatch(jsonlite::fromJSON(manifest_file, simplifyVector = FALSE),
+      error = function(e) stop("Invalid staged input manifest.", call. = FALSE))
+  } else list()
+  inputs <- list()
+  for (name in names(contracts)) {
+    contract <- contracts[[name]]
+    artifact <- artifacts[[name]]
+    if (!is.null(artifact)) {
+      source <- sources[[name]]
       hash <- digest::digest(file = source, algo = "sha256")
       if (!identical(hash, artifact$sha256))
         stop("Input content checksum does not match.", call. = FALSE)

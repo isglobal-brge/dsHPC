@@ -136,7 +136,14 @@
 # Bound copies and registration independently of the runner's declared resources.
 .dshpc_assert_artifact_budget <- function(path, kind = c("input", "output")) {
   kind <- match.arg(kind)
-  if (is.null(path) || !length(path) || !file.exists(path)) return(invisible(TRUE))
+  if (is.null(path) || !length(path)) return(invisible(TRUE))
+  if (!is.character(path) || anyNA(path) || any(!nzchar(path)))
+    stop("Artifact budget requires file paths.", call. = FALSE)
+  # A source may be copied more than once. Keep duplicate paths so that a
+  # preflight over an existing directory and its proposed additions measures
+  # the resulting tree, including each new copy.
+  path <- path[file.exists(path)]
+  if (!length(path)) return(invisible(TRUE))
   max_files <- .dshpc_option("max_artifact_files", 4096L)
   max_bytes <- .dshpc_option(paste0("max_", kind, "_bytes"), 268435456)
   pending <- path

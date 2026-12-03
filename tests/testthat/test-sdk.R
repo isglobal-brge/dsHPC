@@ -102,6 +102,44 @@ test_that("input staging checks hashes, kinds and pseudonymous names", {
   expect_error(ds_test_runner(cfg, artifacts = list(data = artifact), execute = function(...) NULL), "checksum")
 })
 
+test_that("input staging budgets all copies before hashing or allocating them", {
+  fixture <- withr::local_tempdir()
+  staging <- file.path(fixture, "input")
+  dir.create(staging)
+  sources <- file.path(fixture, c("a.csv", "b.csv"))
+  for (source in sources) writeBin(charToRaw("123456"), source)
+  artifacts <- stats::setNames(lapply(sources, ds_input_file, kind = "table"),
+    c("first", "second"))
+  cfg <- ds_runner("budgeted", "python", c("fake.py", "{request_file}"),
+    inputs = list(first = ds_input("table", required = FALSE),
+      second = ds_input("table", required = FALSE)))
+  prepare <- function(values = artifacts) dsHPC:::.dshpc_prepare_runner_request(
+    list(config = list(), artifacts = values), cfg, staging)
+  withr::local_options(list(dshpc.max_input_bytes = 10,
+    dshpc.max_artifact_files = 100L))
+  testthat::local_mocked_bindings(digest = function(...) {
+    stop("Input was hashed before budget preflight.")
+  }, .package = "digest")
+
+  # Each source fits alone, but their copies together exceed the byte quota.
+  expect_error(prepare(), "input byte quota")
+  expect_length(list.files(staging, all.files = TRUE, no.. = TRUE), 0L)
+  # Reusing a source in two ports still requires two distinct staged copies.
+  expect_error(prepare(list(first = artifacts$first, second = artifacts$first)),
+    "input byte quota")
+  expect_length(list.files(staging, pattern = "^input_"), 0L)
+
+  writeBin(charToRaw("12345"), file.path(staging, "already.csv"))
+  expect_error(prepare(artifacts["first"]), "input byte quota")
+  expect_identical(list.files(staging), "already.csv")
+
+  withr::local_options(list(dshpc.max_input_bytes = 100,
+    dshpc.max_artifact_files = 2L))
+  # The root directory, its existing file and the proposed new copy count.
+  expect_error(prepare(artifacts["first"]), "file-count quota")
+  expect_identical(list.files(staging), "already.csv")
+})
+
 test_that("file and output contracts reject traversal and symbolic links", {
   for (file in c("../outside", "/etc/passwd", "x/../../outside", "a\\..\\b"))
     expect_error(ds_output(file), "relative paths")
@@ -116,6 +154,15 @@ test_that("file and output contracts reject traversal and symbolic links", {
   expect_error(ds_test_runner(cfg, execute = function(request, output_dir) {
     file.symlink(source, file.path(output_dir, "result.txt"))
   }), "symbolic links")
+})
+
+test_that("file input descriptors reject multiple hardlinks", {
+  source <- tempfile(); link <- tempfile()
+  on.exit(unlink(c(source, link)), add = TRUE)
+  writeLines("private", source)
+  skip_if_not(file.link(source, link))
+  expect_error(ds_input_file(source), "one link")
+  expect_error(ds_input_file(link), "one link")
 })
 
 test_that("pipeline builders reject cycles and unknown declared ports immediately", {
