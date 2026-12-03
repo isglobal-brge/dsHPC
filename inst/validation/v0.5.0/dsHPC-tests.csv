@@ -1,0 +1,290 @@
+"file","context","test","nb","failed","skipped","error","warning","user","system","real","passed"
+"test-api-plugins.R","api-plugins","cancel_jobs_by_tag requires admin key and cancels matching active jobs",8,0,FALSE,FALSE,0,0.522,0.029,0.551,8
+"test-api-plugins.R","api-plugins","admin key can be supplied by environment",4,0,FALSE,FALSE,0,0.123,0.00799999999999999,0.13,4
+"test-artifact-confinement.R","artifact-confinement","registered outputs and step references stay inside their job",7,0,FALSE,FALSE,0,0.24,0.013,0.254,7
+"test-artifact-confinement.R","artifact-confinement","successful runners cannot register symlinked artifact trees",3,0,FALSE,FALSE,0,0.0610000000000002,0.003,0.0640000000000001,3
+"test-artifact-confinement.R","artifact-confinement","cache, copy, and publishers reject symlink traversal",7,0,FALSE,FALSE,0,0.0680000000000001,0.004,0.073,7
+"test-backend-hardening.R","backend-hardening","control subprocess argv, environment and output are bounded",7,0,FALSE,FALSE,0,0.0940000000000003,0.044,0.353,7
+"test-backend-hardening.R","backend-hardening","backend timeouts retain unknown state and never confirm cancellation",4,0,FALSE,FALSE,0,0.109,0.058,0.726,4
+"test-backend-hardening.R","backend-hardening","container mounts expose only admitted inputs and own output",22,0,FALSE,FALSE,0,0.144,0.014,0.167,22
+"test-backend-hardening.R","backend-hardening","Kubernetes has job subpaths, restricted identity and deny-all policy",15,0,FALSE,FALSE,0,0.103,0.003,0.109,15
+"test-backend-hardening.R","backend-hardening","runner parameters and ambient secrets stay out of env and logs",7,0,FALSE,FALSE,0,0.157,0.024,0.229,7
+"test-backend-hardening.R","backend-hardening","request input descriptors use backend paths before receipt sealing",4,0,FALSE,FALSE,0,0.124,0.021,0.168,4
+"test-backend.R","backend","executor backend status reports embedded and missing slurm",9,0,FALSE,FALSE,0,0.0870000000000002,0.00399999999999995,0.12,9
+"test-backend.R","backend","external backends delegate local resources unless configured otherwise",5,0,FALSE,FALSE,0,0.184,0.026,0.416,5
+"test-backend.R","backend","external command backend can submit and reap an artifact step",6,0,FALSE,FALSE,0,0.29,0.08,1.113,6
+"test-backend.R","backend","external submit accepts only one bounded safe stdout id",5,0,FALSE,FALSE,0,0.183,0.085,0.516,5
+"test-backend.R","backend","delegated submission scripts use the job settings snapshot",3,0,FALSE,FALSE,0,0.0810000000000004,0.038,0.309,3
+"test-backend.R","backend","external status and recovery validate their backend id contracts",10,0,FALSE,FALSE,0,0.103,0.052,0.327999999999999,10
+"test-backend.R","backend","kubernetes backend submits job manifest and reaps completion",24,0,FALSE,FALSE,0,0.352,0.117,1.018,24
+"test-backend.R","backend","external status command failures do not create duplicate retries",5,0,FALSE,FALSE,0,0.0770000000000008,0.0259999999999999,0.296,5
+"test-backend.R","backend","backend step scripts write exit_code atomically",6,0,FALSE,FALSE,0,0.048,0.02,0.212000000000002,6
+"test-backend.R","backend","backend runner scripts clear the submitting environment",4,0,FALSE,FALSE,0,0.0269999999999992,0.01,0.187999999999999,4
+"test-backend.R","backend","backend path mappings support alternate host/container views",4,0,FALSE,FALSE,0,0.0549999999999997,0.00600000000000001,0.0619999999999994,4
+"test-backend.R","backend","external backend can execute through a mapped backend path",4,0,FALSE,FALSE,0,0.257,0.0750000000000001,1.042,4
+"test-backend.R","backend","container runners use container command and backend paths",5,0,FALSE,FALSE,0,0.128,0.027,0.385,5
+"test-backend.R","backend","external docker container runner can execute without backend deps",1,0,TRUE,FALSE,0,0.00199999999999978,0.001,0.00300000000000011,0
+"test-backend.R","backend","slurm backend submits with runner resources and reaps completion",9,0,FALSE,FALSE,0,0.251,0.0980000000000001,1.044,9
+"test-backend.R","backend","slurm status falls back to local exit_code file when sacct is missing",9,0,FALSE,FALSE,0,0.152,0.0629999999999999,0.419,9
+"test-backend.R","backend","optional backend GPUs are requested independently of Rock GPUs",2,0,FALSE,FALSE,0,0.16,0.0630000000000002,0.613,2
+"test-backend.R","backend","slurm capabilities auto-detect backend GPUs for optional requests",3,0,FALSE,FALSE,0,0.22,0.099,0.715,3
+"test-backend.R","backend","external capabilities command drives optional GPU requests",3,0,FALSE,FALSE,0,0.170999999999999,0.0740000000000001,0.736000000000001,3
+"test-backend.R","backend","slurm parses only parsable stdout and derives a default time limit",3,0,FALSE,FALSE,0,0.204,0.079,0.804,3
+"test-backend.R","backend","artifact retries discard stale backend state and output",8,0,FALSE,FALSE,0,0.212,0.073,0.641999999999999,8
+"test-backend.R","backend","retry cleanup failure leaves durable attempt state retryable",5,0,FALSE,FALSE,0,0.0680000000000005,0.028,0.295,5
+"test-backend.R","backend","running timeout waits for accepted external cancellation",12,0,FALSE,FALSE,0,0.281000000000001,0.114,0.765000000000001,12
+"test-backend.R","backend","admin cancellation does not confirm a rejected backend request",7,0,FALSE,FALSE,0,0.262,0.0800000000000001,0.539000000000001,7
+"test-builders.R","builders","step constructors return dshpc_step S3 objects",5,0,FALSE,FALSE,0,0.0250000000000004,0.002,0.0500000000000007,5
+"test-builders.R","builders","artifact step has runner field",3,0,FALSE,FALSE,0,0.0139999999999993,0.004,0.0199999999999996,3
+"test-builders.R","builders","inputs field is preserved",1,0,FALSE,FALSE,0,0.00799999999999912,0,0.00799999999999912,1
+"test-builders.R","builders","publish_asset has correct fields",3,0,FALSE,FALSE,0,0.016,0.002,0.0180000000000007,3
+"test-builders.R","builders","safe_summary has no extra args",2,0,FALSE,FALSE,0,0.00599999999999934,0.002,0.00900000000000034,2
+"test-builders.R","builders","step print works",3,0,FALSE,FALSE,0,0.0110000000000001,0.002,0.0130000000000017,3
+"test-builders.R","builders","all session step types exist",9,0,FALSE,FALSE,0,0.0150000000000006,0.00099999999999989,0.0150000000000006,9
+"test-builders.R","builders","ds_job creates valid job object",4,0,FALSE,FALSE,0,0.0179999999999998,0.00300000000000011,0.0219999999999985,4
+"test-builders.R","builders","ds_job allows ds_submit to infer a missing label",2,0,FALSE,FALSE,0,0.0110000000000001,0.002,0.0129999999999981,2
+"test-builders.R","builders","ds_job rejects empty steps",1,0,FALSE,FALSE,0,0.0080000000000009,0,0.00799999999999912,1
+"test-builders.R","builders","ds_job rejects non-step objects",1,0,FALSE,FALSE,0,0.00899999999999945,0,0.00799999999999912,1
+"test-builders.R","builders","ds_job strips S3 classes from steps for serialization",1,0,FALSE,FALSE,0,0.00700000000000056,0.00100000000000011,0.00799999999999912,1
+"test-builders.R","builders","ds_job with publish config",1,0,FALSE,FALSE,0,0.00700000000000056,0.00099999999999989,0.00800000000000267,1
+"test-builders.R","builders","job print works",2,0,FALSE,FALSE,0,0.00999999999999979,0.00100000000000011,0.0109999999999992,2
+"test-builders.R","builders","ds_job accepts DAG pipelines",5,0,FALSE,FALSE,0,0.0209999999999999,0.00099999999999989,0.022000000000002,5
+"test-canonical.R","canonical","canonical spec hashing sorts top-level named lists",1,0,FALSE,FALSE,0,0.00899999999999945,0,0.00900000000000034,1
+"test-canonical.R","canonical","canonical spec hashing preserves positional step order",2,0,FALSE,FALSE,0,0.0170000000000003,0.00100000000000011,0.0179999999999971,2
+"test-canonical.R","canonical","canonical spec hashing sorts deeply nested named lists",1,0,FALSE,FALSE,0,0.0259999999999998,0.00199999999999978,0.0280000000000022,1
+"test-canonical.R","canonical","canonical spec hashing sorts named subset before unnamed entries",2,0,FALSE,FALSE,0,0.016,0,0.014999999999997,2
+"test-concurrent-backend.R","concurrent-backend","external DAG units accept concurrent independent ids and reap separately",14,0,FALSE,FALSE,0,0.685,0.218,2.398,14
+"test-concurrent-backend.R","concurrent-backend","external DAG cancellation waits for the remaining branch acknowledgement",9,0,FALSE,FALSE,0,0.659999999999999,0.183,1.852,9
+"test-concurrent-backend.R","concurrent-backend","embedded DAG containers use container commands and overlap",13,0,FALSE,FALSE,0,0.526,0.122,0.878,13
+"test-concurrent-cache.R","concurrent-cache","a DAG cache waiter retains sibling leases and unlocks downstream input",20,0,FALSE,FALSE,0,0.732000000000001,0.0249999999999999,0.800000000000001,20
+"test-concurrent-cache.R","concurrent-cache","private DAG steps execute without consuming shared cache entries",6,0,FALSE,FALSE,0,0.277000000000001,0.00800000000000001,0.286000000000001,6
+"test-concurrent-cache.R","concurrent-cache","sequential DAG mode waits for cache before dispatching later roots",4,0,FALSE,FALSE,0,0.506,0.0129999999999999,0.558,4
+"test-concurrent-cache.R","concurrent-cache","DAG failure draining releases allocations with an unreadable spec",11,0,FALSE,FALSE,0,0.391,0.00800000000000001,0.399999999999999,11
+"test-concurrent-cache.R","concurrent-cache","unknown migrated DAG reservations block admission until attempts settle",8,0,FALSE,FALSE,0,0.249000000000001,0.00600000000000023,0.255000000000003,8
+"test-concurrent-dag.R","concurrent-dag","independent DAG runners overlap and parallelism one is sequential",16,0,FALSE,FALSE,0,0.919,0.125,7.194,16
+"test-concurrent-dag.R","concurrent-dag","a diamond DAG stages both successful upstream outputs",14,0,FALSE,FALSE,0,0.828999999999999,0.152,1.143,14
+"test-concurrent-dag.R","concurrent-dag","DAG failures drain in-flight branches and retain the first error",22,0,FALSE,FALSE,0,1.023,0.238,1.415,22
+"test-concurrent-dag.R","concurrent-dag","a ready descendant starts while an unrelated branch is running",9,0,FALSE,FALSE,0,0.702,0.16,0.951999999999998,9
+"test-concurrent-dag.R","concurrent-dag","SIGKILL recovery retries two lost attempts without rerunning a sibling",19,0,FALSE,FALSE,0,0.842000000000001,0.235,1.224,19
+"test-concurrent-dag.R","concurrent-dag","fresh worker state adopts two live durable DAG attempts",7,0,FALSE,FALSE,0,0.473999999999998,0.106,0.664999999999999,7
+"test-concurrent-dag.R","concurrent-dag","SIGKILL of the worker preserves two attempts for a new leader",8,0,FALSE,FALSE,0,0.285000000000002,0.128,3.503,8
+"test-concurrent-dag.R","concurrent-dag","a worker killed before PID commit cannot launch unrecorded runner code",9,0,FALSE,FALSE,0,0.385000000000002,0.111,1.967,9
+"test-concurrent-dag.R","concurrent-dag","a new leader retires an expired live daemon before retrying its launch",13,0,FALSE,FALSE,0,0.419,0.107,1.699,13
+"test-concurrent-dag.R","concurrent-dag","launch retirement does not kill session owners or reused worker PIDs",7,0,FALSE,FALSE,0,0.187999999999999,0.0350000000000001,0.238,7
+"test-concurrent-dag.R","concurrent-dag","shared tracking reveals no DAG fan-out while two steps run",19,0,FALSE,FALSE,0,0.77,0.137,0.949000000000005,19
+"test-config-deployment.R","config-deployment","configuration parsing agrees across environment, options and YAML",10,0,FALSE,FALSE,0,0.126999999999999,0.0230000000000001,0.149999999999999,10
+"test-config-deployment.R","config-deployment","ambiguous and unbounded options fail before use",20,0,FALSE,FALSE,0,0.132999999999999,0.00199999999999978,0.134999999999998,20
+"test-config-deployment.R","config-deployment","disabled autostart does not launch and explicit worker needs a file",2,0,FALSE,FALSE,0,0.0160000000000018,0,0.0160000000000053,2
+"test-config-deployment.R","config-deployment","worker registration records and enforces the operator identity",2,0,FALSE,FALSE,0,0.122,0.024,0.152000000000001,2
+"test-config-deployment.R","config-deployment","artifact budgets reject excessive content and unsafe trees",5,0,FALSE,FALSE,0,0.0249999999999986,0.00199999999999978,0.0280000000000058,5
+"test-dag-fencing.R","dag-fencing","a stale dispatch error cannot fail a replacement DAG attempt",7,0,FALSE,FALSE,0,0.100999999999999,0.00200000000000022,0.103000000000002,7
+"test-dag-fencing.R","dag-fencing","external cancellation reconciliation rejects a stale DAG attempt",4,0,FALSE,FALSE,0,0.16,0.004,0.164000000000001,4
+"test-dag-fencing.R","dag-fencing","DAG session cancellation waits for the executing operation to settle",7,0,FALSE,FALSE,0,0.119,0.004,0.123000000000005,7
+"test-dag-fencing.R","dag-fencing","a stale session completion cannot finish a replacement DAG attempt",4,0,FALSE,FALSE,0,0.129999999999999,0.00599999999999978,0.137,4
+"test-dag-fencing.R","dag-fencing","DAG cancellation reconciles a remote id acknowledged after the request",11,0,FALSE,FALSE,0,0.217000000000002,0.00800000000000001,0.225999999999999,11
+"test-dag-scheduler.R","dag-scheduler","DAG resources are admitted per running step and released separately",12,0,FALSE,FALSE,0,0.221999999999998,0.0110000000000001,0.252000000000002,12
+"test-dag-scheduler.R","dag-scheduler","DAG runner limits count simultaneous steps within one job",8,0,FALSE,FALSE,0,0.163999999999998,0.00999999999999979,0.18,8
+"test-dag-scheduler.R","dag-scheduler","concurrent DAG GPU allocations remain disjoint and durable",10,0,FALSE,FALSE,0,0.208000000000002,0.00400000000000045,0.212000000000003,10
+"test-dag.R","dag","DAG specs compile to ordered steps",5,0,FALSE,FALSE,0,0.027000000000001,0,0.0279999999999987,5
+"test-dag.R","dag","DAG validation rejects cycles and unknown nodes",2,0,FALSE,FALSE,0,0.0120000000000005,0,0.0120000000000005,2
+"test-dag.R","dag","DAG and legacy steps are mutually exclusive",1,0,FALSE,FALSE,0,0.00700000000000145,0,0.00600000000000023,1
+"test-db.R","db","SQLite database is created with correct schema",22,0,FALSE,FALSE,0,0.129999999999999,0.00299999999999967,0.134,22
+"test-db.R","db","a newer database schema fails closed",1,0,FALSE,FALSE,0,0.0150000000000006,0,0.0150000000000006,1
+"test-db.R","db","v0.3.0 migration preserves attempts, capabilities and shared roots",18,0,FALSE,FALSE,0,0.122,0.0100000000000002,0.131999999999998,18
+"test-db.R","db","WAL mode is enabled",1,0,FALSE,FALSE,0,0.0259999999999998,0.004,0.0310000000000059,1
+"test-db.R","db","tracking migration does not promote legacy outputs",3,0,FALSE,FALSE,0,0.0730000000000004,0.00300000000000011,0.0769999999999982,3
+"test-db.R","db","event logging works",2,0,FALSE,FALSE,0,0.0380000000000003,0.004,0.0409999999999968,2
+"test-db.R","db","job deletion removes its delegation state",2,0,FALSE,FALSE,0,0.0440000000000005,0.00199999999999978,0.0459999999999994,2
+"test-delegation-integration.R","delegation-integration","external submission through SDK verifies trusted results before registration",13,0,FALSE,FALSE,0,1.196,0.234,3.469,13
+"test-delegation-integration.R","delegation-integration","external submission through SDK verifies confidential results before registration",13,0,FALSE,FALSE,0,1.25,0.23,4.53,13
+"test-delegation-integration.R","delegation-integration","a confidential policy cannot silently execute on embedded backend",5,0,FALSE,FALSE,0,0.228999999999999,0.0310000000000006,0.399999999999999,5
+"test-delegation.R","delegation","external delegation requires a policy and a pinned signer",1,0,FALSE,FALSE,0,0.0130000000000017,0,0.0129999999999981,1
+"test-delegation.R","delegation","test attestation policies cannot bypass production mode",1,0,FALSE,FALSE,0,0.0159999999999982,0,0.0150000000000006,1
+"test-delegation.R","delegation","signed results bind context and are accepted with registration once",7,0,FALSE,FALSE,0,0.157999999999998,0.0680000000000005,0.832999999999998,7
+"test-delegation.R","delegation","minimisation descriptors carry declared crop metadata",3,0,FALSE,FALSE,0,0.0160000000000018,0.00200000000000067,0.0169999999999959,3
+"test-disclosure-controls.R","disclosure-controls","log tails reject invalid limits and never exceed 200 lines",6,0,FALSE,FALSE,0,0.0189999999999984,0.00300000000000011,0.0220000000000056,6
+"test-disclosure-controls.R","disclosure-controls","session summaries suppress counts below nfilter.subset",8,0,FALSE,FALSE,0,0.0899999999999999,0.0129999999999999,0.101999999999997,8
+"test-disclosure-controls.R","disclosure-controls","malformed nfilter settings cannot lower the privacy floor",12,0,FALSE,FALSE,0,0.0239999999999974,0.000999999999999446,0.0249999999999986,12
+"test-disclosure-controls.R","disclosure-controls","deserialized output cardinality fails closed for lists and maps",6,0,FALSE,FALSE,0,0.0219999999999985,0.00100000000000033,0.0219999999999985,6
+"test-disclosure-controls.R","disclosure-controls","safe job errors never return runner-provided values",2,0,FALSE,FALSE,0,0.00900000000000034,0,0.00900000000000034,2
+"test-disclosure-controls.R","disclosure-controls","client-safe results enforce cardinality and the closed summary schema",13,0,FALSE,FALSE,0,0.0350000000000001,0.00199999999999978,0.036999999999999,13
+"test-docker-hpc-unit.R","docker-hpc-unit","external backend can delegate to a dockerized HPC unit",1,0,TRUE,FALSE,0,0.00400000000000134,0.000999999999999446,0.00499999999999545,0
+"test-domain-label-policy.R","domain-label-policy","hpcSubmitInternal requires a domain label",1,0,FALSE,FALSE,0,0.0289999999999999,0.00199999999999978,0.0300000000000011,1
+"test-domain-label-policy.R","domain-label-policy","hpcLoadOutputInternal always requires a domain label",2,0,FALSE,FALSE,0,0.0289999999999999,0,0.0290000000000035,2
+"test-domain-label-policy.R","domain-label-policy","get_job_output_ref always requires a domain label",1,0,FALSE,FALSE,0,0.0120000000000005,0,0.0120000000000005,1
+"test-domain-label-policy.R","domain-label-policy","hpcStatusInternal requires a trusted caller and exact label",3,0,FALSE,FALSE,0,0.182000000000002,0.0110000000000001,0.195,3
+"test-domain-label-policy.R","domain-label-policy","server-only APIs reject direct non-package callers",14,0,FALSE,FALSE,0,0.0829999999999984,0.000999999999999446,0.0850000000000009,14
+"test-domain-label-policy.R","domain-label-policy","server-only entry guards do not force nested side effects",3,0,FALSE,FALSE,0,0.0619999999999976,0.00199999999999978,0.0640000000000001,3
+"test-domain-label-policy.R","domain-label-policy","get_job_output_ref matches domain labels exactly",4,0,FALSE,FALSE,0,0.186,0.00500000000000078,0.196000000000005,4
+"test-domain-label-policy.R","domain-label-policy","publisher registration denies replacement and enforces its label",5,0,FALSE,FALSE,0,0.0599999999999987,0.00300000000000011,0.0630000000000024,5
+"test-dslite-privacy.R","dslite-privacy","DESCRIPTION exposes only closed analyst methods",8,0,FALSE,FALSE,0,1.039,0.0109999999999992,1.087,8
+"test-dslite-privacy.R","dslite-privacy","DSLite rejects direct generic job submission and output loading",4,0,FALSE,FALSE,0,0.555,0.00800000000000001,0.562999999999995,4
+"test-dslite-privacy.R","dslite-privacy","public methods reject evaluated argument expressions",5,0,FALSE,FALSE,0,0.213999999999999,0.00699999999999967,0.222999999999999,5
+"test-dslite-privacy.R","dslite-privacy","retired DS methods fail under a persisted legacy allowlist",5,0,FALSE,FALSE,0,0.526999999999997,0.00500000000000078,0.532000000000004,5
+"test-dslite-privacy.R","dslite-privacy","result reconstruction failures do not disclose server paths",5,0,FALSE,FALSE,0,0.689,0.00799999999999912,0.698999999999998,5
+"test-dslite-privacy.R","dslite-privacy","private handle symbols never resolve across DSLite sessions",4,0,FALSE,FALSE,0,0.684000000000001,0.00700000000000056,0.692,4
+"test-integrity-topology-admin.R","integrity-topology-admin","catalogue ownership is persistent and rejects a different host",2,0,FALSE,FALSE,0,0.0399999999999991,0.000999999999999446,0.0459999999999994,2
+"test-integrity-topology-admin.R","integrity-topology-admin","mount detection selects the longest path and decodes escaped spaces",1,0,FALSE,FALSE,0,0.00499999999999901,0,0.00500000000000256,1
+"test-integrity-topology-admin.R","integrity-topology-admin","registry hashes bytes and directory membership before reuse",7,0,FALSE,FALSE,0,0.0599999999999987,0.00900000000000034,0.0690000000000026,7
+"test-integrity-topology-admin.R","integrity-topology-admin","unhashed legacy content and hardlinks fail closed",3,0,FALSE,FALSE,0,0.0189999999999984,0,0.0190000000000055,3
+"test-integrity-topology-admin.R","integrity-topology-admin","native digest comparison checks every byte",34,0,FALSE,FALSE,0,0.0879999999999974,0.00300000000000011,0.0910000000000011,34
+"test-integrity-topology-admin.R","integrity-topology-admin","admin rotation accepts live hashes only and never the padding key",6,0,FALSE,FALSE,0,0.0940000000000012,0.00100000000000033,0.095000000000006,6
+"test-integrity-topology-admin.R","integrity-topology-admin","admin attempt limit is durable and resets in the next window",4,0,FALSE,FALSE,0,0.0789999999999971,0.00300000000000011,0.0810000000000031,4
+"test-job-capabilities.R","job-capabilities","per-job capabilities protect every analyst read surface",30,0,FALSE,FALSE,0,0.495000000000001,0.0300000000000002,0.533999999999999,30
+"test-job-capabilities.R","job-capabilities","legacy jobs without capability hashes fail closed",1,0,FALSE,FALSE,0,0.0620000000000012,0.00499999999999989,0.0680000000000049,1
+"test-job-capabilities.R","job-capabilities","output loading rejects unknown and small cardinalities",4,0,FALSE,FALSE,0,0.318999999999999,0.0120000000000005,0.333000000000006,4
+"test-job-capabilities.R","job-capabilities","output loading uses record counts and rejects non-tabular paths",3,0,FALSE,FALSE,0,0.268999999999998,0.00900000000000034,0.280000000000001,3
+"test-job-capabilities.R","job-capabilities","hpcResultDS requires both the safe flag and an allowed kind",5,0,FALSE,FALSE,0,0.295000000000002,0.016,0.350000000000009,5
+"test-job-capabilities.R","job-capabilities","hpcResultDS rejects marked-safe values below the disclosure floor",3,0,FALSE,FALSE,0,0.164999999999999,0.00800000000000001,0.173000000000002,3
+"test-job-capabilities.R","job-capabilities","private jobs stay separate and shared jobs reuse one execution",8,0,FALSE,FALSE,0,0.434999999999999,0.016,0.457000000000008,8
+"test-job-capabilities.R","job-capabilities","whole-job dedup requires the exact persisted domain label",2,0,FALSE,FALSE,0,0.276,0.0109999999999992,0.290999999999997,2
+"test-job-capabilities.R","job-capabilities","large artifact sizes remain exact internally and hidden publicly",8,0,FALSE,FALSE,0,0.175000000000001,0.0110000000000001,0.188999999999993,8
+"test-naming.R","naming","job name templates use the next visible number",2,0,FALSE,FALSE,0,0.00499999999999901,0.00199999999999978,0.00800000000000978,2
+"test-naming.R","naming","job name template validation is strict",2,0,FALSE,FALSE,0,0.0119999999999969,0,0.0120000000000005,2
+"test-naming.R","naming","job name templates are resolved when a job is stored",2,0,FALSE,FALSE,0,0.097999999999999,0.00199999999999978,0.100999999999999,2
+"test-naming.R","naming","hpcSubmitInternal resolves job name templates",2,0,FALSE,FALSE,0,0.253,0.0080000000000009,0.26400000000001,2
+"test-network-isolation.R","network-isolation","Docker and Podman builders retain their isolated network default",6,0,FALSE,FALSE,0,0.0360000000000014,0.000999999999999446,0.0429999999999922,6
+"test-network-isolation.R","network-isolation","Apptainer and Singularity builders verify isolated execution",24,0,FALSE,FALSE,0,0.159000000000002,0.00600000000000023,0.170000000000002,24
+"test-network-isolation.R","network-isolation","Apptainer runtime refusal fails closed and preserves its exit status",9,0,FALSE,FALSE,0,0.0579999999999998,0.0179999999999998,0.14500000000001,9
+"test-network-isolation.R","network-isolation","a runtime silently ignoring isolation never executes the runner",4,0,FALSE,FALSE,0,0.032,0.0140000000000002,0.0579999999999927,4
+"test-network-isolation.R","network-isolation","network guard requires a distinct loopback-only namespace",6,0,FALSE,FALSE,0,0.0350000000000001,0.0179999999999998,0.0660000000000025,6
+"test-persistence-restart.R","persistence-restart","unreadable pending specs fail with a safe durable event",5,0,FALSE,FALSE,0,0.0909999999999975,0.0129999999999999,0.103999999999999,5
+"test-persistence-restart.R","persistence-restart","invalid running unit snapshots fail and release leases",5,0,FALSE,FALSE,0,0.0589999999999975,0.00600000000000023,0.0679999999999978,5
+"test-persistence-restart.R","persistence-restart","transient spec reads leave pending jobs retryable",2,0,FALSE,FALSE,0,0.0459999999999994,0.00399999999999956,0.0510000000000019,2
+"test-persistence-restart.R","persistence-restart","private multi-step DAG survives worker and database restarts",12,0,FALSE,FALSE,0,0.370999999999999,0.0590000000000002,0.906000000000006,12
+"test-persistence-restart.R","persistence-restart","a CLONING job is recovered from confined outputs after restart",9,0,FALSE,FALSE,0,0.322000000000003,0.0279999999999996,0.353999999999999,9
+"test-persistence-restart.R","persistence-restart","clone recovery requires the current conservative reuse contract",4,0,FALSE,FALSE,0,0.559000000000005,0.0230000000000006,0.583999999999989,4
+"test-persistence-restart.R","persistence-restart","clone recovery skips live owners and fails closed without a source",5,0,FALSE,FALSE,0,0.122999999999998,0.00300000000000011,0.126000000000005,5
+"test-quotas.R","quotas","per-user quota blocks excess submissions",1,0,FALSE,FALSE,0,0.0680000000000049,0.00399999999999956,0.0720000000000027,1
+"test-quotas.R","quotas","global quota blocks excess submissions",1,0,FALSE,FALSE,0,0.0719999999999956,0.00700000000000056,0.078000000000003,1
+"test-quotas.R","quotas","completed jobs don't count against quota",1,0,FALSE,FALSE,0,0.0629999999999953,0.00199999999999978,0.0660000000000025,1
+"test-quotas.R","quotas","concurrent admissions cannot exceed the quota",4,0,FALSE,FALSE,0,0.054000000000002,0.0200000000000005,0.205999999999989,4
+"test-runner-artifact.R","runner-artifact","blocked env vars are rejected in validation spec",3,0,FALSE,FALSE,0,0.00900000000000034,0.00499999999999989,0.01400000000001,3
+"test-runner-artifact.R","runner-artifact","runner configuration values are not environment bindings",1,0,FALSE,FALSE,0,0.00200000000000244,0.00300000000000011,0.00499999999999545,1
+"test-runner-artifact.R","runner-artifact","runner argument templating is literal and vector-safe",5,0,FALSE,FALSE,0,0.0210000000000008,0.00300000000000011,0.0240000000000009,5
+"test-runner-artifact.R","runner-artifact","blocked env var in config list is caught",1,0,FALSE,FALSE,0,0.0069999999999979,0.000999999999999446,0.00799999999999557,1
+"test-runner-artifact.R","runner-artifact","missing exit_code is not treated as success for durable wrappers",2,0,FALSE,FALSE,0,0.00599999999999312,0.00300000000000011,0.00900000000000034,2
+"test-runner-artifact.R","runner-artifact","legacy output-only jobs remain recoverable",1,0,FALSE,FALSE,0,0.00500000000000256,0,0.00499999999999545,1
+"test-runner-artifact.R","runner-artifact","interrupted running jobs are requeued without losing state",5,0,FALSE,FALSE,0,0.0670000000000002,0.00399999999999956,0.0700000000000074,5
+"test-runner-artifact.R","runner-artifact","worker recovers jobs committed after step completion before advance",2,0,FALSE,FALSE,0,0.0740000000000052,0.00400000000000045,0.078000000000003,2
+"test-runner-artifact.R","runner-artifact","worker GC never expires domain-package workflows",2,0,FALSE,FALSE,0,0.0069999999999979,0.00100000000000033,0.00900000000000034,2
+"test-runner-artifact.R","runner-artifact","embedded runners inherit only the explicit confined environment",11,0,FALSE,FALSE,0,0.0799999999999983,0.0129999999999999,0.150000000000006,11
+"test-runner-artifact.R","runner-artifact","execution revalidates persisted runner parameters",2,0,FALSE,FALSE,0,0.0570000000000022,0.00900000000000034,0.0670000000000073,2
+"test-runner-artifact.R","runner-artifact","execution refuses a runner definition changed after submission",4,0,FALSE,FALSE,0,0.139000000000003,0.0119999999999996,0.177999999999997,4
+"test-runner-artifact.R","runner-artifact","runtime drift during advance terminalizes the job and its leases",3,0,FALSE,FALSE,0,0.0869999999999962,0.00600000000000023,0.0940000000000083,3
+"test-runner-registry.R","runner-registry","external runner registry installs allowlisted YAML runners",4,0,FALSE,FALSE,0,0.0360000000000014,0.00199999999999978,0.0380000000000109,4
+"test-runner-registry.R","runner-registry","runner registry rejects unsafe runner names",1,0,FALSE,FALSE,0,0.0249999999999986,0.00100000000000033,0.0250000000000057,1
+"test-runner-registry.R","runner-registry","managed runners deny implicit and cross-owner replacement",6,0,FALSE,FALSE,0,0.0390000000000015,0.000999999999999446,0.0390000000000015,6
+"test-runner-registry.R","runner-registry","writable runner registry ignores symbolic-link entries",3,0,FALSE,FALSE,0,0.017000000000003,0,0.0169999999999959,3
+"test-runner-registry.R","runner-registry","built-in runners cannot be shadowed by the writable registry",2,0,FALSE,FALSE,0,0.0120000000000005,0.00100000000000033,0.012999999999991,2
+"test-runner-registry.R","runner-registry","managed runner ownership is bound to the job label",2,0,FALSE,FALSE,0,0.0300000000000011,0.00100000000000033,0.0319999999999965,2
+"test-scheduler.R","scheduler","scheduler derives conservative node budgets without configuration",4,0,FALSE,FALSE,0,0.0140000000000029,0.000999999999999446,0.0169999999999959,4
+"test-scheduler.R","scheduler","runner resources are read from YAML and options can override them",6,0,FALSE,FALSE,0,0.0330000000000013,0.00100000000000033,0.034000000000006,6
+"test-scheduler.R","scheduler","scheduler gates pending jobs by memory budget",3,0,FALSE,FALSE,0,0.088000000000001,0.00300000000000011,0.0939999999999941,3
+"test-scheduler.R","scheduler","scheduler records OOM cooldowns for runners",3,0,FALSE,FALSE,0,0.0889999999999986,0.000999999999999446,0.0939999999999941,3
+"test-scheduler.R","scheduler","recent OOM failures throttle runner concurrency after cooldown",6,0,FALSE,FALSE,0,0.119,0.00499999999999989,0.134999999999991,6
+"test-scheduler.R","scheduler","optional GPU runners receive devices only when available",2,0,FALSE,FALSE,0,0.0450000000000017,0.00300000000000011,0.0480000000000018,2
+"test-scheduler.R","scheduler","worker leader election creates one active scheduler per cell",5,0,FALSE,FALSE,0,0.128,0.00700000000000056,0.14200000000001,5
+"test-scheduler.R","scheduler","dead worker leaders can be marked stale for shared-cell takeover",3,0,FALSE,FALSE,0,0.0530000000000044,0.00499999999999989,0.0580000000000069,3
+"test-scheduler.R","scheduler","a remote leader is judged by heartbeat instead of its PID",2,0,FALSE,FALSE,0,0.044000000000004,0.00600000000000023,0.0499999999999972,2
+"test-sdk.R","sdk","the SDK is exported without exposing submission as a DS method",3,0,FALSE,FALSE,0,0.0130000000000052,0.000999999999999446,0.01400000000001,3
+"test-sdk.R","sdk","typed runner parameters enforce types, limits and finite scalar values",16,0,FALSE,FALSE,0,0.0870000000000033,0.00100000000000033,0.0870000000000033,16
+"test-sdk.R","sdk","shell and interpreter text declarations are rejected before execution",17,0,FALSE,FALSE,0,0.118000000000002,0.00100000000000033,0.119,17
+"test-sdk.R","sdk","fake execution verifies contracts and treats injection strings as data",6,0,FALSE,FALSE,0,0.0510000000000019,0.00400000000000045,0.0859999999999985,6
+"test-sdk.R","sdk","input staging checks hashes, kinds and pseudonymous names",8,0,FALSE,FALSE,0,0.0589999999999975,0.00300000000000011,0.063999999999993,8
+"test-sdk.R","sdk","input staging budgets all copies before hashing or allocating them",8,0,FALSE,FALSE,0,0.0630000000000024,0.00199999999999978,0.0649999999999977,8
+"test-sdk.R","sdk","file and output contracts reject traversal and symbolic links",6,0,FALSE,FALSE,0,0.0559999999999974,0.00199999999999978,0.0589999999999975,6
+"test-sdk.R","sdk","file input descriptors reject multiple hardlinks",2,0,FALSE,FALSE,0,0.0189999999999984,0.00100000000000033,0.0190000000000055,2
+"test-sdk.R","sdk","pipeline builders reject cycles and unknown declared ports immediately",5,0,FALSE,FALSE,0,0.0399999999999991,0,0.0400000000000063,5
+"test-sdk.R","sdk","unsupported session kinds and named unavailable publishers fail closed",8,0,FALSE,FALSE,0,0.137,0,0.137999999999991,8
+"test-sdk.R","sdk","v2 publication validates before committing and is idempotent on a root",8,0,FALSE,FALSE,0,0.268000000000001,0.0129999999999999,0.282999999999987,8
+"test-sdk.R","sdk","a named DAG port stages only its declared file when filename differs",8,0,FALSE,FALSE,0,0.801000000000002,0.0780000000000003,0.933000000000007,8
+"test-sdk.R","sdk","delegation minimisation declarations survive typed request staging",3,0,FALSE,FALSE,0,0.0159999999999982,0.00199999999999978,0.0180000000000007,3
+"test-shared-tracking.R","shared-tracking","tracking mutation and resolution APIs require a package caller",3,0,FALSE,FALSE,0,0.0249999999999986,0,0.0249999999999915,3
+"test-shared-tracking.R","shared-tracking","tracking roots use only neutral closed-vocabulary kinds",5,0,FALSE,FALSE,0,0.0660000000000025,0.00300000000000011,0.0679999999999978,5
+"test-shared-tracking.R","shared-tracking","shared public methods reject evaluated argument expressions",8,0,FALSE,FALSE,0,0.0350000000000037,0.00399999999999956,0.0390000000000015,8
+"test-shared-tracking.R","shared-tracking","global submissions create one root and reuse active or completed work",15,0,FALSE,FALSE,0,0.277999999999999,0.0120000000000005,0.295999999999992,15
+"test-shared-tracking.R","shared-tracking","jobs are reused only with a trusted immutable identity",4,0,FALSE,FALSE,0,0.390999999999998,0.0129999999999999,0.409000000000006,4
+"test-shared-tracking.R","shared-tracking","a fingerprint cannot enable reuse without a sealed runtime",4,0,FALSE,FALSE,0,0.284999999999997,0.00600000000000023,0.295000000000002,4
+"test-shared-tracking.R","shared-tracking","an interrupted implicit root is recovered without becoming visible",6,0,FALSE,FALSE,0,0.255000000000003,0.0110000000000001,0.268999999999991,6
+"test-shared-tracking.R","shared-tracking","a failed implicit execution is resubmitted under a new root",6,0,FALSE,FALSE,0,0.277000000000001,0.00899999999999945,0.289999999999992,6
+"test-shared-tracking.R","shared-tracking","a failed implicit job never publishes a partial reusable output",5,0,FALSE,FALSE,0,0.502000000000002,0.0200000000000005,0.531999999999996,5
+"test-shared-tracking.R","shared-tracking","an explicit primary is idempotent and can retry after failure",7,0,FALSE,FALSE,0,0.498999999999995,0.0219999999999994,0.564000000000007,7
+"test-shared-tracking.R","shared-tracking","explicit primary submissions require an immutable identity",2,0,FALSE,FALSE,0,0.0690000000000026,0.00600000000000023,0.0760000000000076,2
+"test-shared-tracking.R","shared-tracking","unsupported explicit session effects are rejected before creating jobs",2,0,FALSE,FALSE,0,0.078000000000003,0.00600000000000023,0.0829999999999984,2
+"test-shared-tracking.R","shared-tracking","implicit reuse cannot attach to an explicit workflow primary",2,0,FALSE,FALSE,0,0.376999999999995,0.0140000000000002,0.394000000000005,2
+"test-shared-tracking.R","shared-tracking","an explicit root cannot mix primary and collection children",4,0,FALSE,FALSE,0,0.614999999999995,0.0110000000000001,0.670000000000002,4
+"test-shared-tracking.R","shared-tracking","cache opt-out prevents whole-job reuse",2,0,FALSE,FALSE,0,0.274999999999999,0.0110000000000001,0.287999999999997,2
+"test-shared-tracking.R","shared-tracking","unsupported session operations never create reusable jobs",2,0,FALSE,FALSE,0,0.0480000000000018,0.00399999999999956,0.0520000000000067,2
+"test-shared-tracking.R","shared-tracking","an explicit workflow cannot claim success without knowledge",4,0,FALSE,FALSE,0,0.0609999999999999,0.00900000000000034,0.0699999999999932,4
+"test-shared-tracking.R","shared-tracking","a published primary seals only after execution is terminal",17,0,FALSE,FALSE,0,0.315999999999995,0.0300000000000002,0.347999999999999,17
+"test-shared-tracking.R","shared-tracking","a self-contained primary durably requests terminal reconciliation",6,0,FALSE,FALSE,0,0.210000000000001,0.0110000000000001,0.222000000000008,6
+"test-shared-tracking.R","shared-tracking","a successful finalizing retry supersedes an earlier failed primary",5,0,FALSE,FALSE,0,0.268000000000001,0.00900000000000034,0.278999999999996,5
+"test-shared-tracking.R","shared-tracking","reattaching an existing primary can durably request finalization",6,0,FALSE,FALSE,0,0.414999999999999,0.0219999999999994,0.442999999999998,6
+"test-shared-tracking.R","shared-tracking","collection execution cardinality is hidden behind one root",7,0,FALSE,FALSE,0,0.856999999999999,0.0330000000000004,0.939000000000007,7
+"test-shared-tracking.R","shared-tracking","shared results cross only the closed client-safe boundary",17,0,FALSE,FALSE,0,0.253,0.0179999999999998,0.272999999999996,17
+"test-shared-tracking.R","shared-tracking","a summary-only root keeps the fixed output_002 alias",5,0,FALSE,FALSE,0,0.271000000000001,0.00999999999999979,0.284000000000006,5
+"test-shared-tracking.R","shared-tracking","a result without a client-safe summary keeps its fixed schema",5,0,FALSE,FALSE,0,0.155999999999999,0.00800000000000001,0.164999999999992,5
+"test-shared-tracking.R","shared-tracking","DSLite assigns only an opaque reusable reference",5,0,FALSE,FALSE,0,0.723999999999997,0.0299999999999994,0.754999999999995,5
+"test-shared-tracking.R","shared-tracking","private jobs and scoped deployments stay capability-only",14,0,FALSE,FALSE,0,0.466999999999999,0.0210000000000008,0.492000000000004,14
+"test-shared-tracking.R","shared-tracking","tracking pages allow deterministic recovery without a raw count",9,0,FALSE,FALSE,0,0.0820000000000007,0.000999999999999446,0.0830000000000126,9
+"test-shared-tracking.R","shared-tracking","tracking pagination rejects ambiguous bounds and cursors",11,0,FALSE,FALSE,0,0.088000000000001,0.00199999999999978,0.090999999999994,11
+"test-shared-tracking.R","shared-tracking","GC removes unpublished children but keeps referenced knowledge",6,0,FALSE,FALSE,0,0.32,0.0170000000000003,0.340000000000003,6
+"test-shared-tracking.R","shared-tracking","GC removes failed implicit execution but retains terminal tracking",6,0,FALSE,FALSE,0,0.251000000000005,0.00600000000000023,0.259,6
+"test-shared-tracking.R","shared-tracking","GC does not retain a successful implicit job without knowledge",5,0,FALSE,FALSE,0,0.167999999999999,0.00599999999999934,0.176000000000002,5
+"test-shared-tracking.R","shared-tracking","GC seals an expired incomplete primary before removing it",6,0,FALSE,FALSE,0,0.170999999999999,0.0110000000000001,0.183999999999997,6
+"test-step-cache.R","step-cache","step cache hashes input content and executable step definition",7,0,FALSE,FALSE,0,0.152999999999999,0.00499999999999989,0.167999999999992,7
+"test-step-cache.R","step-cache","step cache detects relative names, empty dirs and symlinked input content",4,0,FALSE,FALSE,0,0.0159999999999982,0.00400000000000045,0.019999999999996,4
+"test-step-cache.R","step-cache","step cache ignores volatile staged input paths",2,0,FALSE,FALSE,0,0.0180000000000007,0,0.0180000000000007,2
+"test-step-cache.R","step-cache","step cache includes runner registry definition in the hash",1,0,FALSE,FALSE,0,0.0260000000000034,0.00200000000000067,0.0280000000000058,1
+"test-step-cache.R","step-cache","completed artifact steps are reused across different jobs",11,0,FALSE,FALSE,0,0.194000000000003,0.0129999999999999,0.206999999999994,11
+"test-step-cache.R","step-cache","step cache does not reuse running steps or missing cached outputs",2,0,FALSE,FALSE,0,0.0489999999999995,0.00399999999999956,0.0529999999999973,2
+"test-step-cache.R","step-cache","step cache reuses completed steps from still-running parent jobs",4,0,FALSE,FALSE,0,0.122,0.00600000000000023,0.126999999999995,4
+"test-step-cache.R","step-cache","step cache coalesces equivalent in-flight steps",14,0,FALSE,FALSE,0,0.201999999999998,0.00499999999999989,0.206999999999994,14
+"test-step-cache.R","step-cache","step cache reuses shared multi-step prefixes by content",5,0,FALSE,FALSE,0,0.193000000000005,0.0129999999999999,0.206000000000003,5
+"test-step-cache.R","step-cache","step cache can be disabled per step and skips session side effects",3,0,FALSE,FALSE,0,0.00999999999999801,0,0.0100000000000051,3
+"test-step-cache.R","step-cache","step cache never crosses a private job boundary",4,0,FALSE,FALSE,0,0.0749999999999957,0.00800000000000001,0.0840000000000032,4
+"test-step-cache.R","step-cache","step cache never crosses a domain label boundary",2,0,FALSE,FALSE,0,0.114000000000004,0.00300000000000011,0.129000000000005,2
+"test-storage-permissions.R","storage-permissions","job artifacts and results deny access to other OS users",7,0,FALSE,FALSE,0,0.0579999999999998,0.00799999999999912,0.0659999999999883,7
+"test-storage-permissions.R","storage-permissions","persistent runner definitions are atomic and group-private",2,0,FALSE,FALSE,0,0.0100000000000051,0,0.00999999999999091,2
+"test-storage-permissions.R","storage-permissions","published artifacts and operational files are group-private",4,0,FALSE,FALSE,0,0.0590000000000046,0.00400000000000045,0.0640000000000072,4
+"test-storage-permissions.R","storage-permissions","staged input manifests and copied files are group-private",2,0,FALSE,FALSE,0,0.0420000000000016,0.00199999999999978,0.0450000000000017,2
+"test-storage-permissions.R","storage-permissions","generated worker scripts set a private umask",5,0,FALSE,FALSE,0,0.0140000000000029,0.00200000000000067,0.0150000000000006,5
+"test-storage-permissions.R","storage-permissions","legacy permissions are remediated without following symlinks",10,0,FALSE,FALSE,0,0.0590000000000046,0.00799999999999912,0.0679999999999978,10
+"test-store.R","store","job creation persists to database",6,0,FALSE,FALSE,0,0.0549999999999997,0,0.0549999999999926,6
+"test-store.R","store","job and tracking attachment are created atomically",2,0,FALSE,FALSE,0,0.0370000000000061,0.00300000000000011,0.039999999999992,2
+"test-store.R","store","job update is atomic",2,0,FALSE,FALSE,0,0.0379999999999967,0.00100000000000033,0.0390000000000015,2
+"test-store.R","store","job update accepts SQL NULL values",2,0,FALSE,FALSE,0,0.0399999999999991,0.00100000000000033,0.0409999999999968,2
+"test-store.R","store","listing jobs filters by owner",3,0,FALSE,FALSE,0,0.0490000000000066,0.00199999999999978,0.0500000000000114,3
+"test-store.R","store","listing jobs filters by state",3,0,FALSE,FALSE,0,0.0429999999999993,0.00300000000000011,0.0459999999999923,3
+"test-store.R","store","jobs default to private visibility",2,0,FALSE,FALSE,0,0.0450000000000017,0.00200000000000067,0.0459999999999923,2
+"test-store.R","store","spec retrieval returns parsed JSON",3,0,FALSE,FALSE,0,0.0379999999999967,0.000999999999999446,0.0380000000000109,3
+"test-studio.R","studio","Studio snapshot exposes global jobs only",11,0,FALSE,FALSE,0,0.170000000000002,0.0119999999999996,0.195000000000007,11
+"test-studio.R","studio","hpcListInternal ignores owner scopes and lists global jobs",4,0,FALSE,FALSE,0,0.097999999999999,0.00300000000000011,0.100999999999999,4
+"test-unit-resource.R","unit-resource","execution units seal an immutable runtime revision",4,0,FALSE,FALSE,0,0.0350000000000037,0.00499999999999989,0.0649999999999977,4
+"test-unit-resource.R","unit-resource","execution-unit Resources resolve only administrator catalogue entries",20,0,FALSE,FALSE,0,0.139000000000003,0.00300000000000011,0.143999999999991,20
+"test-unit-resource.R","unit-resource","unit snapshots are canonical, authorized, and durable",7,0,FALSE,FALSE,0,0.0679999999999978,0,0.0700000000000074,7
+"test-unit-resource.R","unit-resource","unit references remain private to one DataSHIELD session",13,0,FALSE,FALSE,0,0.109999999999999,0.0170000000000003,0.128,13
+"test-unit-resource.R","unit-resource","unit initialization requires a platform-resolved Resource client",1,0,FALSE,FALSE,0,0.0129999999999981,0.00299999999999923,0.0169999999999959,1
+"test-unit-resource.R","unit-resource","submitted jobs persist the unit without Resource names or credentials",8,0,FALSE,FALSE,0,0.384,0.0100000000000007,0.39800000000001,8
+"test-unit-resource.R","unit-resource","new jobs pin the effective site default",8,0,FALSE,FALSE,0,0.232999999999997,0.00699999999999967,0.242999999999995,8
+"test-unit-resource.R","unit-resource","resource units are rechecked before new execution steps",3,0,FALSE,FALSE,0,0.0390000000000015,0.00199999999999978,0.0569999999999879,3
+"test-unit-resource.R","unit-resource","revoked units fail queued and continuing jobs without stale leases",6,0,FALSE,FALSE,0,0.135999999999996,0.00699999999999967,0.146999999999991,6
+"test-unit-resource.R","unit-resource","completed unit jobs remain readable after catalogue removal",2,0,FALSE,FALSE,0,0.203000000000003,0.00800000000000001,0.214999999999989,2
+"test-unit-resource.R","unit-resource","snapshot integrity does not depend on command availability",4,0,FALSE,FALSE,0,0.0439999999999969,0.00100000000000033,0.0480000000000018,4
+"test-unit-resource.R","unit-resource","unit aliases share only an explicitly configured physical pool",2,0,FALSE,FALSE,0,0.0229999999999961,0.00199999999999978,0.0280000000000058,2
+"test-unit-resource.R","unit-resource","legacy and pinned site-default jobs share one scheduler pool",3,0,FALSE,FALSE,0,0.0579999999999998,0.00100000000000033,0.0609999999999928,3
+"test-unit-resource.R","unit-resource","durable unit snapshots reject arbitrary persisted extra arguments",2,0,FALSE,FALSE,0,0.0330000000000013,0.000999999999999446,0.0360000000000014,2
+"test-unit-resource.R","unit-resource","DSLite resolves an opaque unit Resource without Opal naming",4,0,FALSE,FALSE,0,0.623000000000005,0.0129999999999999,0.676999999999992,4
+"test-validation.R","validation","empty spec is rejected",1,0,FALSE,FALSE,0,0.007000000000005,0.00100000000000033,0.007000000000005,1
+"test-validation.R","validation","spec with too many steps is rejected",1,0,FALSE,FALSE,0,0.0160000000000053,0,0.0170000000000101,1
+"test-validation.R","validation","step without type is rejected",1,0,FALSE,FALSE,0,0.0189999999999984,0.000999999999999446,0.019999999999996,1
+"test-validation.R","validation","artifact step without runner is rejected",1,0,FALSE,FALSE,0,0.0180000000000007,0,0.0169999999999959,1
+"test-validation.R","validation","valid session step passes validation",2,0,FALSE,FALSE,0,0.0210000000000008,0.00100000000000033,0.0230000000000103,2
+"test-validation.R","validation","job visibility and output names are validated",2,0,FALSE,FALSE,0,0.0210000000000008,0,0.0220000000000056,2
+"test-validation.R","validation","completed-reuse fingerprints are immutable digest identities",6,0,FALSE,FALSE,0,0.0420000000000016,0,0.0420000000000016,6
+"test-validation.R","validation","step plane is inferred from type",1,0,FALSE,FALSE,0,0.0139999999999958,0,0.0139999999999958,1
+"test-validation.R","validation","identifier validation blocks path traversal",4,0,FALSE,FALSE,0,0.0159999999999982,0.000999999999999446,0.0170000000000101,4
+"test-validation.R","validation","spec size limit is enforced",1,0,FALSE,FALSE,0,0.0180000000000007,0,0.0190000000000055,1
+"test-validation.R","validation","publish step identifiers are validated",1,0,FALSE,FALSE,0,0.0179999999999936,0,0.0180000000000007,1
+"test-validation.R","validation","runner parameters fail closed when allowed_params is absent",4,0,FALSE,FALSE,0,0.0189999999999984,0.00200000000000067,0.0200000000000102,4

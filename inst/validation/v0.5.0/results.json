@@ -1,0 +1,68 @@
+{
+  "implementation_commit": "e2ea529",
+  "date": "2026-12-03",
+  "packages": {
+    "dsHPC": "0.5.0",
+    "dsHPCClient": "0.5.0"
+  },
+  "tests": {
+    "dsHPC": {
+      "test_cases": 289,
+      "passed": 1698,
+      "failed": 0,
+      "error": 0,
+      "warning": 0,
+      "skipped": 2,
+      "skipped_tests": [
+        "external docker container runner can execute without backend deps",
+        "external backend can delegate to a dockerized HPC unit"
+      ]
+    },
+    "dsHPCClient": {
+      "test_cases": 80,
+      "passed": 320,
+      "failed": 0,
+      "error": 0,
+      "warning": 0,
+      "skipped": 2,
+      "skipped_tests": [
+        "Studio rendering contains roots and no operational panels",
+        "Studio loads beyond 100 roots and directly finds root 125"
+      ]
+    }
+  },
+  "python_protocol": {
+    "test_methods": 13,
+    "failures": 0,
+    "result": "OK"
+  },
+  "package_checks": {
+    "dsHPC": {
+      "status": "OK",
+      "tests": "run separately",
+      "vignettes": "Sweave chunks executed; PDF not built (TeX unavailable)"
+    },
+    "dsHPCClient": {
+      "errors": 0,
+      "warnings": 0,
+      "notes": 1,
+      "note": "Unavailable optional Suggests: shiny, opalr, DSOpal, DSMolgenisArmadillo"
+    }
+  },
+  "hardware": {
+    "live_containers": false,
+    "live_slurm": false,
+    "live_kubernetes_cni": false,
+    "real_tdx_attestation": false,
+    "simulated_attestation": "SIMULATED / NO HARDWARE CONFIDENTIALITY",
+    "amd_sev_snp": "unsupported; denied",
+    "confidential_gpu": "unsupported; denied"
+  },
+  "environment": {
+    "R": "4.2.2 Patched",
+    "testthat": "3.2.3",
+    "Python": "3.11.2",
+    "cryptography": "51.0.0",
+    "os": "Linux x86_64"
+  }
+}
