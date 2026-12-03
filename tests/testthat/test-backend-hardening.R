@@ -22,6 +22,10 @@ test_that("control subprocess argv, environment and output are bounded", {
   out <- dsHPC:::.dshpc_system2("/bin/sleep", "3", stdout = TRUE, timeout = .1)
   expect_identical(attr(out, "status"), 124L)
   expect_lt(proc.time()[["elapsed"]] - start, 2)
+  # A child which never reads stdin must not block submission before its timer.
+  out <- dsHPC:::.dshpc_system2("/bin/sleep", "3", input = strrep("x", 70000L),
+    stdout = TRUE, timeout = .1)
+  expect_identical(attr(out, "status"), 124L)
   withr::local_options(dshpc.backend_max_output_bytes = 32L)
   out <- dsHPC:::.dshpc_system2("/usr/bin/printf", c("%s", strrep("x", 200)), stdout = TRUE)
   expect_identical(attr(out, "status"), 125L)
@@ -72,6 +76,11 @@ test_that("container mounts expose only admitted inputs and own output", {
   prepared$request_dir <- NULL
   expect_error(dsHPC:::.backend_job_mounts(prepared, settings), "job boundary")
   prepared <- hardening_prepared(home)
+  malicious <- settings
+  malicious$backend_path_mappings <- list(list(local = prepared$input_dir, backend = "/"))
+  expect_error(dsHPC:::.backend_job_mounts(prepared, malicious), "mount boundary")
+  malicious$backend_path_mappings <- list(list(local = home, backend = "/compute/../host"))
+  expect_error(dsHPC:::.backend_job_mounts(prepared, malicious), "mount boundary")
   expect_error(dsHPC:::.backend_docker_like_command(list(name = "docker", command = "docker"),
     list(image = "x", pull = "never", extra_args = c("--volume", "/:/host")), prepared, settings),
     "extra_args are disabled")

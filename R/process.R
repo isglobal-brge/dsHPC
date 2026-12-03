@@ -18,14 +18,19 @@
     nms <- substring(env, 1L, pieces - 1L)
     inherited[nms] <- substring(env, pieces + 1L)
   }
+  input_file <- NULL
+  if (!is.null(input)) {
+    payload <- paste0(paste(input, collapse = "\n"), "\n")
+    if (nchar(payload, type = "bytes") > .dshpc_option("max_spec_bytes", 1048576L))
+      stop("Control command input exceeds its size limit.", call. = FALSE)
+    input_file <- tempfile("dshpc-control-input-")
+    on.exit(unlink(input_file), add = TRUE)
+    .dshpc_with_private_umask(writeLines(payload, input_file, useBytes = TRUE))
+  }
   proc <- processx::process$new(command, args = as.character(args),
-    stdin = if (is.null(input)) NULL else "|", stdout = "|", stderr = "|",
+    stdin = input_file, stdout = "|", stderr = "|",
     env = inherited, cleanup = TRUE, cleanup_tree = TRUE)
   on.exit(tryCatch(proc$kill_tree(), error = function(e) NULL), add = TRUE)
-  if (!is.null(input)) {
-    proc$write_input(paste0(paste(input, collapse = "\n"), "\n"))
-    processx::processx_conn_close(proc$get_input_connection())
-  }
   started <- proc.time()[["elapsed"]]
   out <- err <- ""
   status <- 0L

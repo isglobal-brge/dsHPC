@@ -62,6 +62,8 @@ private bounded `/tmp`. Apptainer/Singularity uses the same mounts with
 `--containall --no-home --no-mount hostfs,cwd,bind-paths --cleanenv` and verifies a
 separate loopback-only network namespace before the payload. Extra runtime flags
 are rejected because they could broaden mounts, privileges or networking.
+Backend path mappings must preserve the admitted `artifacts/<job-id>/` tree
+under the mapped home; per-directory remaps that broaden mounts are refused.
 Explicit `container_network: host` is a site decision to enable networking.
 Ordinary local processes and external transport wrappers remain trusted code;
 containers on ordinary hardware do not protect plaintext from a privileged host.

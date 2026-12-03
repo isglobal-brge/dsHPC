@@ -1345,6 +1345,12 @@
     stop("Input mounts must not overlap writable output.", call. = FALSE)
   paths <- unique(paths)
   mapped <- .backend_map_path(paths, "local_to_backend", settings)
+  mapped_home <- .backend_map_path(.dshpc_home(must_exist = FALSE),
+    "local_to_backend", settings)
+  expected_root <- paste0(sub("/+$", "", mapped_home), "/artifacts/", job_id, "/")
+  if (any(!startsWith(mapped, "/") | grepl("[:,\\\\\r\n]", mapped) |
+      grepl("(^|/)\\.\\.?(/|$)", mapped) | !startsWith(mapped, expected_root)))
+    stop("Backend mapping broadens the admitted job mount boundary.", call. = FALSE)
   data.frame(source = mapped, target = mapped, read_only = paths != output,
     stringsAsFactors = FALSE)
 }
