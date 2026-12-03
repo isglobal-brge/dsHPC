@@ -1,0 +1,837 @@
+#!/usr/bin/env python3
+"""dsHPC delegation protocol v1. Requires Python >=3.9 and cryptography >=41.
+
+This module is a data-node broker / measured-supervisor building block, not a
+TEE or a network sandbox. SIMULATED evidence proves no hardware confidentiality.
+Private keys and plaintext requests must never enter scheduler argv or logs.
+"""
+import argparse
+import base64
+import contextlib
+import hashlib
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import socket
+import sqlite3
+import stat
+import struct
+import sys
+import tempfile
+import time
+import urllib.request
+import uuid
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+VERSION = "dshpc-delegation-v1"
+SIMULATED = "SIMULATED / NO HARDWARE CONFIDENTIALITY"
+CHUNK = 1024 * 1024
+MAX_JSON = 1024 * 1024
+GOOGLE_ISSUER = "https://confidentialcomputing.googleapis.com"
+GOOGLE_JWKS = ("https://www.googleapis.com/service_accounts/v1/metadata/jwk/"
+               "signer@confidentialspace-sign.iam.gserviceaccount.com")
+HEX = re.compile(r"^[0-9a-f]{64}$")
+ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+class Denied(ValueError):
+    """Safe diagnostic codes only; never embed an untrusted value or token."""
+
+
+def require(condition, code):
+    if not condition:
+        raise Denied(code)
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True, allow_nan=False).encode("ascii")
+
+
+def json_load(data):
+    require(isinstance(data, (bytes, str)) and len(data) <= MAX_JSON, "json_size")
+    def pairs(items):
+        out = {}
+        for key, value in items:
+            require(key not in out, "json_duplicate_key")
+            out[key] = value
+        return out
+    return json.loads(data, object_pairs_hook=pairs,
+                      parse_constant=lambda _: (_ for _ in ()).throw(Denied("json_number")))
+
+
+def read_json(path):
+    with Path(path).open("rb") as stream:
+        return json_load(stream.read(MAX_JSON + 1))
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def b64(value):
+    return base64.b64encode(value).decode("ascii")
+
+
+def un64(value):
+    require(isinstance(value, str) and len(value) <= MAX_JSON, "base64_size")
+    return base64.b64decode(value, validate=True)
+
+
+def url64(value):
+    require(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]*", value), "jwt_encoding")
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def public(key):
+    return b64(key.public_key().public_bytes(serialization.Encoding.Raw,
+                                            serialization.PublicFormat.Raw))
+
+
+def private_key(path):
+    path = Path(path)
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
+            not info.st_mode & 0o077, "private_key_permissions")
+    require(info.st_size <= 16384, "private_key_size")
+    key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    require(isinstance(key, ed25519.Ed25519PrivateKey), "private_key_type")
+    return key
+
+
+def write_private_key(path, key):
+    atomic_write(path, key.private_bytes(serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+
+def atomic_write(path, data):
+    path = Path(path)
+    require(path.parent.is_dir() and not path.parent.is_symlink(), "destination_directory")
+    fd, temp = tempfile.mkstemp(prefix=".dshpc-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def sign(payload, signer):
+    return {"payload": payload, "signature": b64(signer.sign(canonical(payload)))}
+
+
+def verify_signed(envelope, signer_public):
+    require(isinstance(envelope, dict) and set(envelope) == {"payload", "signature"},
+            "signed_envelope")
+    ed25519.Ed25519PublicKey.from_public_bytes(un64(signer_public)).verify(
+        un64(envelope["signature"]), canonical(envelope["payload"]))
+    return envelope["payload"]
+
+
+def limits(policy):
+    out = dict(max_files=128, max_input_bytes=256 * 1024 * 1024,
+               max_output_bytes=256 * 1024 * 1024, lifetime_seconds=900,
+               max_pending_jobs=100, max_evidence_age=120)
+    for key in out:
+        if key in policy:
+            value = policy[key]
+            require(type(value) is int and 0 < value <= 2**40, "policy_limit")
+            out[key] = value
+    require(out["lifetime_seconds"] <= 86400 and out["max_evidence_age"] <= 600,
+            "policy_lifetime")
+    require(out["max_files"] <= 10000 and out["max_pending_jobs"] <= 10000,
+            "policy_queue_limit")
+    return out
+
+
+def validate_context(context, now=None):
+    now = time.time() if now is None else now
+    fields = {"protocol", "job_id", "step_index", "attempt_id", "attempt", "nonce",
+              "runtime_digest", "input_digest", "parameter_digest", "contract_digest",
+              "policy_digest", "created_at", "expires_at", "mode"}
+    require(isinstance(context, dict) and set(context) == fields, "context_schema")
+    require(context["protocol"] == VERSION, "protocol_version")
+    for key in ("job_id", "attempt_id", "nonce"):
+        require(isinstance(context[key], str) and ID.fullmatch(context[key]), "context_id")
+    require(len(context["nonce"]) >= 32, "context_nonce")
+    for key in ("runtime_digest", "input_digest", "parameter_digest", "contract_digest", "policy_digest"):
+        require(isinstance(context[key], str) and HEX.fullmatch(context[key]), "context_digest")
+    for key in ("attempt", "step_index", "created_at", "expires_at"):
+        require(type(context[key]) is int and context[key] >= 0, "context_integer")
+    require(context["attempt"] >= 1 and context["step_index"] >= 1, "context_attempt")
+    require(context["mode"] in ("trusted", "confidential"), "context_mode")
+    require(context["created_at"] <= now + 5 and now < context["expires_at"] and
+            0 < context["expires_at"] - context["created_at"] <= 86400, "context_expired")
+    return context
+
+
+def new_context(job_id, step_index, attempt_id, attempt, runtime_digest,
+                input_digest, parameter_digest, contract_digest, policy):
+    now = int(time.time())
+    context = dict(protocol=VERSION, job_id=job_id, step_index=step_index,
+                   attempt_id=attempt_id, attempt=attempt, nonce=uuid.uuid4().hex + uuid.uuid4().hex,
+                   runtime_digest=runtime_digest, input_digest=input_digest,
+                   parameter_digest=parameter_digest, contract_digest=contract_digest,
+                   policy_digest=digest(policy), created_at=now,
+                   expires_at=now + limits(policy)["lifetime_seconds"], mode=policy["mode"])
+    return validate_context(context)
+
+
+def safe_relative(name):
+    require(isinstance(name, str) and 0 < len(name) <= 1024 and "\\" not in name,
+            "artifact_name")
+    parts = PurePosixPath(name).parts
+    require(not name.startswith("/") and all(p not in ("", ".", "..") for p in parts)
+            and name == "/".join(parts), "artifact_path")
+    require(all(re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", p) for p in parts), "artifact_name")
+    return parts
+
+
+@contextlib.contextmanager
+def open_artifact(root, name):
+    """Open each component without following links; reject aliased regular files."""
+    parts = safe_relative(name)
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for part in parts[:-1]:
+            next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        with os.fdopen(file_fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "artifact_alias")
+            yield stream, info
+    finally:
+        os.close(fd)
+
+
+def hash_stream(stream):
+    value = hashlib.sha256()
+    size = 0
+    for block in iter(lambda: stream.read(CHUNK), b""):
+        size += len(block)
+        value.update(block)
+    return value.hexdigest(), size
+
+
+def file_record(root, name):
+    with open_artifact(root, name) as (stream, info):
+        value, size = hash_stream(stream)
+        require(size == info.st_size, "artifact_changed")
+        return dict(name=name, sha256=value, size=size)
+
+
+def tree_records(root, budget):
+    root = Path(root)
+    require(root.is_dir() and not root.is_symlink(), "artifact_directory")
+    records, total = [], 0
+    for current, dirs, files in os.walk(root, followlinks=False):
+        dirs.sort()
+        for name in dirs:
+            require(not (Path(current) / name).is_symlink(), "artifact_symlink")
+        for name in sorted(files):
+            require(len(records) < budget["max_files"], "output_file_limit")
+            relative = (Path(current) / name).relative_to(root).as_posix()
+            record = file_record(root, relative)
+            total += record["size"]
+            require(total <= budget["max_output_bytes"], "output_size_limit")
+            records.append(record)
+    return records
+
+
+def file_key(key, salt, context):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt,
+                info=canonical([VERSION, "stream", context])).derive(key)
+
+
+def encrypt_stream(stream, size, destination, key, context):
+    """Versioned chunked AEAD: random per-file salt, ordered indexed chunks.
+
+    This is dsHPC's envelope format, not a claim of compatibility with an
+    existing streaming-AEAD standard. Every decrypt authenticates before publish.
+    """
+    salt = os.urandom(32)
+    header = dict(version=VERSION, context=context, salt=b64(salt), size=size,
+                  chunk=CHUNK, count=max(1, math.ceil(size / CHUNK)))
+    encoded = canonical(header)
+    cipher = AESGCM(file_key(key, salt, context))
+    with Path(destination).open("xb") as out:
+        os.chmod(destination, 0o600)
+        out.write(struct.pack(">I", len(encoded)) + encoded)
+        consumed = 0
+        for index in range(header["count"]):
+            block = stream.read(CHUNK)
+            consumed += len(block)
+            encrypted = cipher.encrypt(index.to_bytes(12, "big"), block,
+                                       encoded + index.to_bytes(8, "big"))
+            out.write(struct.pack(">I", len(encrypted)) + encrypted)
+        require(consumed == size and not stream.read(1), "input_changed")
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def encrypt_file(source, destination, key, context):
+    source = Path(source)
+    with open_artifact(source.parent, source.name) as (stream, info):
+        encrypt_stream(stream, info.st_size, destination, key, context)
+
+
+def decrypt_file(source, destination, key, context, max_bytes):
+    destination = Path(destination)
+    require(not destination.exists(), "destination_exists")
+    fd, temp = tempfile.mkstemp(prefix=".decrypt-", dir=destination.parent)
+    try:
+        source = Path(source)
+        with open_artifact(source.parent, source.name) as (stream, _), os.fdopen(fd, "wb") as out:
+            def exact(count):
+                value = stream.read(count)
+                require(len(value) == count, "ciphertext_truncated")
+                return value
+            length = struct.unpack(">I", exact(4))[0]
+            require(0 < length <= 65536, "ciphertext_header_size")
+            encoded = exact(length)
+            header = json_load(encoded)
+            require(set(header) == {"version", "context", "salt", "size", "chunk", "count"}
+                    and header["version"] == VERSION and header["context"] == context
+                    and header["chunk"] == CHUNK, "ciphertext_context")
+            size = header["size"]
+            require(type(size) is int and 0 <= size <= max_bytes and
+                    type(header["count"]) is int and
+                    header["count"] == max(1, math.ceil(size / CHUNK)), "ciphertext_size")
+            salt = un64(header["salt"])
+            require(len(salt) == 32, "ciphertext_salt")
+            cipher = AESGCM(file_key(key, salt, context))
+            total = 0
+            for index in range(header["count"]):
+                length = struct.unpack(">I", exact(4))[0]
+                require(16 <= length <= CHUNK + 16, "ciphertext_chunk_size")
+                block = cipher.decrypt(index.to_bytes(12, "big"), exact(length),
+                                       encoded + index.to_bytes(8, "big"))
+                require(len(block) == min(CHUNK, size - total), "ciphertext_chunk_length")
+                out.write(block)
+                total += len(block)
+            require(total == size and not stream.read(1), "ciphertext_trailing_bytes")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, destination)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def artifact_context(context, name, direction):
+    return dict(request=digest(context), name=name, direction=direction)
+
+
+def key_binding(context, exchange_public, signing_public):
+    return digest(dict(context=context, exchange_public=exchange_public,
+                       signing_public=signing_public))
+
+
+class Verifier:
+    """Site-installed plugin. Never trust raw claims or a worker's trusted=true."""
+    name = None
+    hardware = False
+    def verify(self, evidence, context, policy, now):
+        raise Denied("verifier_unavailable")
+
+
+class SimulatedVerifier(Verifier):
+    name = "simulated"
+    def verify(self, evidence, context, policy, now):
+        require(policy.get("production", True) is False, "simulated_refused_in_production")
+        claims = verify_signed(evidence["quote"], policy["simulated_authority_public_key"])
+        require(claims.get("warning") == SIMULATED and claims.get("context") == context,
+                "simulated_context")
+        require(type(claims.get("issued_at")) is int and
+                now - limits(policy)["max_evidence_age"] <= claims["issued_at"] <= now + 5,
+                "evidence_stale")
+        require(claims.get("binding") == key_binding(context, evidence["exchange_public"],
+                                                     evidence["signing_public"]), "evidence_key_binding")
+        require(claims.get("image_digest") == policy["image_digest"] and
+                claims.get("debug") is False, "simulated_policy")
+        return {"verifier": self.name, "hardware": False, "warning": SIMULATED}
+
+
+class GoogleConfidentialSpaceVerifier(Verifier):
+    name = "google-confidential-space-tdx"
+    hardware = True
+    def __init__(self, jwks_loader=None):
+        # Dependency injection is for deterministic tests; production factory pins HTTPS endpoint.
+        self.jwks_loader = jwks_loader or self._fetch_jwks
+
+    @staticmethod
+    def _fetch_jwks():
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                raise Denied("jwks_redirect")
+        opener = urllib.request.build_opener(NoRedirect())
+        with opener.open(GOOGLE_JWKS, timeout=5) as response:
+            require(response.status == 200 and response.geturl() == GOOGLE_JWKS, "jwks_endpoint")
+            body = response.read(MAX_JSON + 1)
+        return json_load(body)
+
+    def verify(self, evidence, context, policy, now):
+        token = evidence["token"]
+        require(isinstance(token, str) and len(token) <= 65536, "jwt_size")
+        parts = token.split(".")
+        require(len(parts) == 3, "jwt_parts")
+        header, claims = json_load(url64(parts[0])), json_load(url64(parts[1]))
+        require(header.get("alg") == "RS256" and isinstance(header.get("kid"), str)
+                and not (set(header) - {"alg", "kid", "typ"}) and
+                header.get("typ", "JWT") == "JWT", "jwt_header")
+        keys = self.jwks_loader()["keys"]
+        require(isinstance(keys, list) and len(keys) <= 32, "jwks_size")
+        matching = [key for key in keys if key.get("kid") == header["kid"]]
+        require(len(matching) == 1, "jwt_key")
+        key = matching[0]
+        require(key.get("kty") == "RSA" and key.get("alg", "RS256") == "RS256"
+                and key.get("use", "sig") == "sig", "jwk_type")
+        exponent, modulus = int.from_bytes(url64(key["e"]), "big"), int.from_bytes(url64(key["n"]), "big")
+        require(exponent == 65537 and 2048 <= modulus.bit_length() <= 8192, "jwk_strength")
+        rsa.RSAPublicNumbers(exponent, modulus).public_key().verify(
+            url64(parts[2]), (parts[0] + "." + parts[1]).encode("ascii"),
+            padding.PKCS1v15(), hashes.SHA256())
+        require(claims.get("iss") == GOOGLE_ISSUER and claims.get("aud") == policy["audience"],
+                "jwt_issuer_audience")
+        for field in ("iat", "nbf", "exp"):
+            require(type(claims.get(field)) is int, "jwt_time_type")
+        require(now - limits(policy)["max_evidence_age"] <= claims["iat"] <= now + 5 and
+                claims["nbf"] <= now + 5 and now < claims["exp"] and
+                0 < claims["exp"] - claims["iat"] <= 3600,
+                "jwt_freshness")
+        nonce = key_binding(context, evidence["exchange_public"], evidence["signing_public"])
+        require(claims.get("eat_nonce") in (nonce, [nonce]), "jwt_nonce_binding")
+        require(claims.get("hwmodel") == "GCP_INTEL_TDX" and
+                claims.get("attester_tcb") == ["INTEL"] and
+                claims.get("dbgstat") == "disabled-since-boot" and
+                claims.get("secboot") is True and claims.get("swname") == "CONFIDENTIAL_SPACE",
+                "jwt_hardware_production")
+        submods = claims.get("submods", {})
+        space, container = submods.get("confidential_space", {}), submods.get("container", {})
+        require("STABLE" in space.get("support_attributes", []) and
+                space.get("monitoring_enabled", {}).get("memory") is False,
+                "jwt_image_support")
+        require(container.get("image_digest") == policy["image_digest"] and
+                container.get("cmd_override", []) == [] and
+                container.get("env_override", {}) == {} and
+                container.get("restart_policy", "Never") == "Never", "jwt_workload")
+        require(container.get("args") == policy["approved_args"] and
+                container.get("env") == policy["approved_env"], "jwt_workload_config")
+        require(claims.get("swversion") == policy["approved_swversion"], "jwt_os_version")
+        allowed_accounts = policy["approved_service_accounts"]
+        accounts = claims.get("google_service_accounts")
+        require(isinstance(accounts, list) and len(accounts) > 0 and
+                set(accounts).issubset(set(allowed_accounts)), "jwt_identity")
+        tdx = claims.get("tdx")
+        require(isinstance(tdx, list) and len(tdx) > 0, "jwt_tcb_missing")
+        for claim in tdx:
+            require(claim.get("gcp_attester_tcb_status") == "UpToDate" and
+                    type(claim.get("tcb_evaluation_data_number")) is int and
+                    claim["tcb_evaluation_data_number"] >= policy["minimum_tcb_evaluation_data_number"]
+                    and isinstance(claim.get("gcp_attester_tcb_date"), str)
+                    and claim["gcp_attester_tcb_date"] >= policy["minimum_tcb_date"], "jwt_tcb_policy")
+        require(not policy.get("require_gpu", False), "gpu_attestation_not_implemented")
+        return {"verifier": self.name, "hardware": True, "image_digest": policy["image_digest"],
+                "subject_digest": digest(claims.get("sub"))}
+
+
+class AmdSevSnpVerifier(Verifier):
+    name = "amd-sev-snp"
+    def verify(self, evidence, context, policy, now):
+        # A report signature alone does not establish a measured workload chain.
+        # Never substitute SEV/SEV-ES tokens for SNP collateral verification.
+        raise Denied("amd_sev_snp_verifier_unavailable")
+
+
+VERIFIERS = {item.name: item for item in (SimulatedVerifier, GoogleConfidentialSpaceVerifier, AmdSevSnpVerifier)}
+
+
+def register_verifier(name, factory):
+    """Administrator-installed Python extension; not selectable by job payloads."""
+    require(ID.fullmatch(name) and name not in VERIFIERS, "verifier_registration")
+    require(callable(factory), "verifier_factory")
+    VERIFIERS[name] = factory
+
+
+def check_policy(policy):
+    require(isinstance(policy, dict) and policy.get("mode") in ("trusted", "confidential"), "policy_mode")
+    limits(policy)
+    require(type(policy.get("production", True)) is bool, "policy_production")
+    if policy["mode"] == "trusted":
+        require(len(un64(policy["supervisor_public_key"])) == 32, "supervisor_key")
+    else:
+        require(policy.get("verifier") in VERIFIERS and
+                re.fullmatch(r"sha256:[0-9a-f]{64}", policy.get("image_digest", "")), "policy_verifier")
+        require(not (policy.get("production", True) and policy["verifier"] == "simulated"),
+                "simulated_refused_in_production")
+        require(not policy.get("require_gpu", False), "gpu_attestation_not_implemented")
+    return policy
+
+
+class Broker:
+    """Data-node-only SQLite state. Wrapping key is outside transport/artifacts.
+
+    A site serves release() through its authenticated TLS service. This module
+    intentionally does not create an unauthenticated Internet-facing endpoint.
+    A lost response consumes the challenge; retry means a new attempt and keys.
+    """
+    def __init__(self, directory, policy, verifier=None):
+        self.policy = check_policy(policy)
+        require(policy["mode"] == "confidential", "broker_mode")
+        self.verifier = verifier or VERIFIERS[policy["verifier"]]()
+        require(self.verifier.name == policy["verifier"], "verifier_policy")
+        require(not policy.get("production", True) or self.verifier.hardware,
+                "nonhardware_refused_in_production")
+        self.directory = Path(directory)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = self.directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o077, "broker_permissions")
+        self.key_path = self.directory / "wrapping.key"
+        if not self.key_path.exists():
+            fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                out.write(os.urandom(32))
+                out.flush()
+                os.fsync(out.fileno())
+        info = self.key_path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
+                not info.st_mode & 0o077 and info.st_size == 32, "wrapping_key_permissions")
+        self.wrapping_key = self.key_path.read_bytes()
+        db_path = self.directory / "broker.sqlite"
+        require(not db_path.is_symlink(), "broker_database_path")
+        self.db = sqlite3.connect(db_path, timeout=5)
+        os.chmod(db_path, 0o600)
+        self.db.execute("PRAGMA journal_mode=DELETE")
+        self.db.execute("CREATE TABLE IF NOT EXISTS metadata (host TEXT NOT NULL)")
+        host = self.db.execute("SELECT host FROM metadata").fetchone()
+        require(host is None or host[0] == socket.gethostname(), "broker_single_host")
+        if host is None:
+            self.db.execute("INSERT INTO metadata VALUES (?)", (socket.gethostname(),))
+        self.db.execute("""CREATE TABLE IF NOT EXISTS attempts (
+          job TEXT NOT NULL, step INTEGER NOT NULL, attempt INTEGER NOT NULL,
+          attempt_id TEXT NOT NULL UNIQUE, context TEXT NOT NULL, keys BLOB NOT NULL,
+          status TEXT NOT NULL, signing_public TEXT, evidence TEXT, receipt_hash TEXT,
+          PRIMARY KEY(job,step,attempt))""")
+        self.db.commit()
+
+    def close(self):
+        self.db.close()
+
+    def stage(self, context, private_request, sources, bundle_dir, controller_signer):
+        validate_context(context)
+        require(context["policy_digest"] == digest(self.policy), "broker_policy_changed")
+        require(isinstance(sources, dict) and len(sources) <= limits(self.policy)["max_files"], "input_count")
+        bundle = Path(bundle_dir)
+        bundle.mkdir(mode=0o700, parents=True, exist_ok=False)
+        keys = os.urandom(64)
+        private = dict(request=private_request, inputs={})
+        total = 0
+        try:
+            for logical, source in sources.items():
+                safe_relative(logical)
+                opaque = uuid.uuid4().hex
+                source = Path(source)
+                with open_artifact(source.parent, source.name) as (stream, info):
+                    total += info.st_size
+                    require(total <= limits(self.policy)["max_input_bytes"], "input_size_limit")
+                    record = file_record(source.parent, source.name)
+                    private["inputs"][logical] = dict(object=opaque, sha256=record["sha256"], size=info.st_size)
+                    encrypt_stream(stream, info.st_size, bundle / (opaque + ".enc"), keys[:32],
+                                   artifact_context(context, opaque, "input"))
+            private_bytes = canonical(private)
+            require(len(private_bytes) <= MAX_JSON, "private_request_size")
+            import io
+            encrypt_stream(io.BytesIO(private_bytes), len(private_bytes), bundle / "request.enc", keys[:32],
+                           artifact_context(context, "request", "input"))
+            public_request = sign({"context": context, "objects": sorted(p.name for p in bundle.iterdir())}, controller_signer)
+            atomic_write(bundle / "request.json", canonical(public_request))
+            nonce = os.urandom(12)
+            wrapped = nonce + AESGCM(self.wrapping_key).encrypt(nonce, keys, canonical(context))
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                count = self.db.execute("SELECT count(*) FROM attempts WHERE status != 'accepted'").fetchone()[0]
+                require(count < limits(self.policy)["max_pending_jobs"], "broker_queue_limit")
+                previous = self.db.execute("SELECT max(attempt) FROM attempts WHERE job=? AND step=?",
+                                           (context["job_id"], context["step_index"])).fetchone()[0]
+                require(previous is None or context["attempt"] > previous, "attempt_not_monotonic")
+                self.db.execute("INSERT INTO attempts VALUES (?,?,?,?,?,?,'staged',NULL,NULL,NULL)",
+                    (context["job_id"], context["step_index"], context["attempt"], context["attempt_id"],
+                     canonical(context).decode(), wrapped))
+            return public_request
+        except BaseException:
+            shutil.rmtree(bundle)
+            raise
+
+    def _record(self, attempt_id):
+        row = self.db.execute("SELECT context,keys,status,signing_public FROM attempts WHERE attempt_id=?", (attempt_id,)).fetchone()
+        require(row is not None, "attempt_unknown")
+        context = json_load(row[0])
+        validate_context(context)
+        require(context["policy_digest"] == digest(self.policy), "broker_policy_changed")
+        latest = self.db.execute("SELECT max(attempt) FROM attempts WHERE job=? AND step=?",
+                                (context["job_id"], context["step_index"])).fetchone()[0]
+        require(context["attempt"] == latest, "attempt_superseded")
+        return context, row
+
+    def _keys(self, context, row):
+        value = row[1]
+        return AESGCM(self.wrapping_key).decrypt(value[:12], value[12:], canonical(context))
+
+    def release(self, attempt_id, evidence):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            context, row = self._record(attempt_id)
+            require(row[2] == "staged", "challenge_consumed")
+            require(isinstance(evidence, dict) and len(canonical(evidence)) <= MAX_JSON, "evidence_size")
+            key = serialization.load_der_public_key(un64(evidence["exchange_public"]))
+            require(isinstance(key, rsa.RSAPublicKey) and key.key_size == 3072 and
+                    key.public_numbers().e == 65537, "exchange_key_type")
+            require(len(un64(evidence["signing_public"])) == 32, "signing_key_type")
+            verified = self.verifier.verify(evidence, context, self.policy, int(time.time()))
+            require(verified.get("verifier") == self.policy["verifier"] and
+                    (not self.policy.get("production", True) or verified.get("hardware") is True),
+                    "verified_claims")
+            binding = key_binding(context, evidence["exchange_public"], evidence["signing_public"])
+            wrapped = key.encrypt(self._keys(context, row), padding.OAEP(
+                mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=binding.encode()))
+            self.db.execute("UPDATE attempts SET status='released',signing_public=?,evidence=? WHERE attempt_id=?",
+                (evidence["signing_public"], canonical(verified).decode(), attempt_id))
+            return dict(version=VERSION, binding=binding, wrapped_keys=b64(wrapped), evidence=verified)
+
+    def verify_result(self, attempt_id, receipt, output_dir, destination):
+        context, row = self._record(attempt_id)
+        require(row[2] == "released", "completion_state")
+        return verify_result(receipt, context, row[3], output_dir, destination,
+                             limits(self.policy), self._keys(context, row)[32:])
+
+    def accept_result(self, attempt_id, receipt, output_dir, destination):
+        """Standalone acceptance. dsHPC R uses its own registration transaction instead."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            result = self.verify_result(attempt_id, receipt, output_dir, destination)
+            self.db.execute("UPDATE attempts SET status='accepted',receipt_hash=? WHERE attempt_id=?",
+                            (result["receipt_hash"], attempt_id))
+        return result
+
+
+class SupervisorSession:
+    """Instantiate inside the measured supervisor; never attest caller-owned keys."""
+    def __init__(self, request, controller_public):
+        self.request = verify_signed(request, controller_public)
+        self.context = validate_context(self.request["context"])
+        require(self.context["mode"] == "confidential", "supervisor_mode")
+        self.exchange = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        self.signer = ed25519.Ed25519PrivateKey.generate()
+        self.exchange_public = b64(self.exchange.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
+        self.signing_public = public(self.signer)
+        self.binding = key_binding(self.context, self.exchange_public, self.signing_public)
+        self.keys = None
+
+    def evidence(self, token):
+        return dict(exchange_public=self.exchange_public, signing_public=self.signing_public, token=token)
+
+    def receive_keys(self, envelope):
+        require(envelope.get("version") == VERSION and envelope.get("binding") == self.binding, "key_envelope_context")
+        keys = self.exchange.decrypt(un64(envelope["wrapped_keys"]), padding.OAEP(
+            mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=self.binding.encode()))
+        require(len(keys) == 64, "key_envelope_length")
+        self.keys = keys
+
+    def decrypt_inputs(self, bundle_dir, protected_dir, max_input_bytes):
+        require(self.keys is not None, "keys_unavailable")
+        bundle, protected = Path(bundle_dir), Path(protected_dir)
+        protected.mkdir(mode=0o700, parents=True, exist_ok=False)
+        try:
+            decrypt_file(bundle / "request.enc", protected / "request.json", self.keys[:32],
+                         artifact_context(self.context, "request", "input"), MAX_JSON)
+            private = read_json(protected / "request.json")
+            require(digest(private["request"].get("parameters", {})) == self.context["parameter_digest"],
+                    "private_parameter_digest")
+            total = 0
+            for logical, record in private["inputs"].items():
+                safe_relative(logical)
+                require(ID.fullmatch(record["object"]), "input_object")
+                target = protected / record["object"]
+                decrypt_file(bundle / (record["object"] + ".enc"), target, self.keys[:32],
+                             artifact_context(self.context, record["object"], "input"), max_input_bytes - total)
+                actual = file_record(protected, record["object"])
+                require(actual["sha256"] == record["sha256"] and actual["size"] == record["size"], "input_integrity")
+                total += actual["size"]
+                record["path"] = str(target)
+            records = [dict(name=logical, sha256=record["sha256"], size=record["size"])
+                       for logical, record in sorted(private["inputs"].items())]
+            require(digest(records) == self.context["input_digest"], "private_input_digest")
+            return private
+        except BaseException:
+            shutil.rmtree(protected)
+            raise
+
+    def seal_result(self, plaintext_dir, output_dir, budget):
+        require(self.keys is not None, "keys_unavailable")
+        output = Path(output_dir)
+        output.mkdir(mode=0o700, parents=True, exist_ok=False)
+        records = tree_records(plaintext_dir, budget)
+        for index, record in enumerate(records):
+            opaque = "output_%04d.enc" % index
+            encrypt_file(Path(plaintext_dir) / record["name"], output / opaque, self.keys[32:],
+                         artifact_context(self.context, record["name"], "output"))
+            cipher_record = file_record(output, opaque)
+            record.update(object=opaque, ciphertext_sha256=cipher_record["sha256"], ciphertext_size=cipher_record["size"])
+        return sign(dict(context=self.context, status="success", outputs=records), self.signer)
+
+
+def trusted_result(request, controller_public, signer, output_dir, budget):
+    context = validate_context(verify_signed(request, controller_public)["context"])
+    require(context["mode"] == "trusted", "trusted_result_mode")
+    return sign(dict(context=context, status="success", outputs=tree_records(output_dir, budget)), signer)
+
+
+def verify_result(receipt, expected_context, signer_public, output_dir, destination, budget, output_key=None):
+    validate_context(expected_context)
+    payload = verify_signed(receipt, signer_public)
+    require(set(payload) == {"context", "status", "outputs"} and payload["context"] == expected_context
+            and payload["status"] == "success", "completion_context")
+    records = payload["outputs"]
+    require(isinstance(records, list) and len(records) <= budget["max_files"], "output_count")
+    encrypted = expected_context["mode"] == "confidential"
+    require(encrypted == (output_key is not None), "output_mode")
+    names, total, expected_files = set(), 0, set()
+    for record in records:
+        required = {"name", "sha256", "size"}
+        if encrypted:
+            required |= {"object", "ciphertext_sha256", "ciphertext_size"}
+        require(isinstance(record, dict) and set(record) == required, "output_record")
+        safe_relative(record["name"])
+        require(record["name"] not in names and HEX.fullmatch(record["sha256"]) and
+                type(record["size"]) is int and record["size"] >= 0, "output_record")
+        names.add(record["name"])
+        total += record["size"]
+        require(total <= budget["max_output_bytes"], "output_size_limit")
+        source_name = record["object"] if encrypted else record["name"]
+        safe_relative(source_name)
+        require(source_name not in expected_files, "output_object_duplicate")
+        expected_files.add(source_name)
+    actual_files = {r["name"] for r in tree_records(output_dir, dict(budget,
+                    max_output_bytes=budget["max_output_bytes"] + len(records) * 65536))}
+    require(actual_files == expected_files, "output_inventory")
+    destination = Path(destination)
+    require(not destination.exists(), "quarantine_exists")
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix=".verify-", dir=destination.parent))
+    try:
+        for record in records:
+            target = temporary / record["name"]
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if encrypted:
+                actual = file_record(output_dir, record["object"])
+                require(actual["sha256"] == record["ciphertext_sha256"] and
+                        actual["size"] == record["ciphertext_size"], "ciphertext_integrity")
+                decrypt_file(Path(output_dir) / record["object"], target, output_key,
+                             artifact_context(expected_context, record["name"], "output"), record["size"])
+            else:
+                with open_artifact(output_dir, record["name"]) as (source, _), target.open("xb") as out:
+                    shutil.copyfileobj(source, out, length=CHUNK)
+            actual = file_record(temporary, record["name"])
+            require(actual["sha256"] == record["sha256"] and actual["size"] == record["size"], "output_integrity")
+        os.rename(temporary, destination)
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    return dict(receipt_hash=digest(receipt), attempt_id=expected_context["attempt_id"],
+                output_dir=str(destination), outputs=records)
+
+
+def command(request):
+    operation = request["operation"]
+    policy = check_policy(request["policy"])
+    if operation == "prepare":
+        metadata = dict(request["metadata"])
+        sources = request.get("sources") or {}
+        require(isinstance(sources, dict) and len(sources) <= limits(policy)["max_files"], "input_count")
+        input_records = []
+        total = 0
+        for logical, source in sorted(sources.items()):
+            record = file_record(Path(source).parent, Path(source).name)
+            record["name"] = logical
+            total += record["size"]
+            require(total <= limits(policy)["max_input_bytes"], "input_size_limit")
+            input_records.append(record)
+        metadata["input_digest"] = digest(input_records)
+        metadata["parameter_digest"] = digest(request["private_request"].get("parameters", {}))
+        context = new_context(policy=policy, **metadata)
+        signer = private_key(policy["controller_private_key_file"])
+        if policy["mode"] == "trusted":
+            signed = sign({"context": context}, signer)
+        else:
+            broker = Broker(policy["broker_directory"], policy)
+            try:
+                signed = broker.stage(context, request["private_request"], sources,
+                                      request["bundle_dir"], signer)
+            finally:
+                broker.close()
+        atomic_write(request["request_file"], canonical(signed))
+        return dict(context=context, controller_public_key=public(signer), request_file=request["request_file"])
+    if operation == "verify":
+        receipt = read_json(request["receipt_file"])
+        if policy["mode"] == "trusted":
+            return verify_result(receipt, request["context"], policy["supervisor_public_key"],
+                                 request["output_dir"], request["destination"], limits(policy))
+        broker = Broker(policy["broker_directory"], policy)
+        try:
+            return broker.verify_result(request["context"]["attempt_id"], receipt,
+                                        request["output_dir"], request["destination"])
+        finally:
+            broker.close()
+    if operation == "release":
+        broker = Broker(policy["broker_directory"], policy)
+        try:
+            return broker.release(request["attempt_id"], request["evidence"])
+        finally:
+            broker.close()
+    raise Denied("operation_unknown")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="operation", required=True)
+    sub.add_parser("bridge", help="one bounded private JSON request on stdin; safe response on stdout")
+    result = sub.add_parser("sign-result", help="trusted supervisor; key must be outside runner mounts")
+    result.add_argument("--request", required=True)
+    result.add_argument("--controller-public", required=True)
+    result.add_argument("--signer-private", required=True)
+    result.add_argument("--output", required=True)
+    result.add_argument("--receipt", required=True)
+    result.add_argument("--max-bytes", type=int, default=256 * 1024 * 1024)
+    result.add_argument("--max-files", type=int, default=128)
+    args = parser.parse_args()
+    try:
+        if args.operation == "bridge":
+            request = json_load(sys.stdin.buffer.read(MAX_JSON + 1))
+            response = command(request)
+            sys.stdout.buffer.write(canonical(response) + b"\n")
+        else:
+            request = read_json(args.request)
+            receipt = trusted_result(request, args.controller_public, private_key(args.signer_private),
+                                     args.output, dict(max_files=args.max_files, max_output_bytes=args.max_bytes))
+            atomic_write(args.receipt, canonical(receipt))
+    except Exception as error:
+        code = str(error) if isinstance(error, Denied) else "delegation_rejected"
+        sys.stderr.write(code + "\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
