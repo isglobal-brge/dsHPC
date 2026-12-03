@@ -52,6 +52,12 @@ test_that("shell and interpreter text declarations are rejected before execution
     env = list(API_TOKEN = "private-marker")), "non-allowlisted")
   expect_error(ds_runner("unsafe", "python", c("x.py", "{request_file}"),
     env = list(DSHPC_CFG_PASSWORD = "private-marker")), "reserved")
+  for (container in list(list(command = "/bin/sh", args_template = c("-c", "payload")),
+                         list(command = "python", args_template = c("-c", "payload")))) {
+    expect_error(dsHPC:::.validate_runner_config(list(name = "unsafe_container",
+      command = "/bin/true", args_template = character(), container = container)),
+      "Shell|Interpreter text")
+  }
   expect_silent(ds_runner("safe", "python3", c("x.py", "{request_file}"),
     env = list(OMP_NUM_THREADS = 1L)))
 })
@@ -167,4 +173,74 @@ test_that("v2 publication validates before committing and is idempotent on a roo
   expect_identical(dsHPC:::.publish_v2(job$job_id, step, dir, db, entry)$reference, "asset_abc")
   expect_identical(keys[[1]], keys[[2]])
   expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM tracking_outputs")$n, 1)
+})
+
+test_that("a named DAG port stages only its declared file when filename differs", {
+  python <- unname(Sys.which("python3"))
+  skip_if(!nzchar(python), "Python is required for the subprocess contract fixture")
+  home <- setup_test_home()
+  withr::local_options(list(dshpc.home = home, dshpc.worker_autostart = FALSE,
+    dshpc.executor_backend = "embedded", dshpc.step_cache = FALSE))
+  on.exit(cleanup_test_home(home), add = TRUE)
+  producer <- file.path(home, "producer.py")
+  consumer <- file.path(home, "consumer.py")
+  writeLines(c("import json,sys,pathlib", "r=json.loads(pathlib.Path(sys.argv[1]).read_text())",
+    "out=pathlib.Path(sys.argv[2])", "(out/'different.json').write_text(json.dumps({'ok':True}))",
+    "(out/'unselected.txt').write_text('private synthetic fixture')"), producer)
+  writeLines(c("import json,sys,pathlib", "r=json.loads(pathlib.Path(sys.argv[1]).read_text())",
+    "selected=pathlib.Path(r['inputs']['selected']['path'])",
+    "assert selected.name == 'selected'", "assert not (selected.parent/'unselected.txt').exists()",
+    "pathlib.Path(sys.argv[2],'received.json').write_text(selected.read_text())"), consumer)
+  cfg1 <- ds_runner("sdk_producer", python, c(producer, "{request_file}", "{output_dir}"),
+    outputs = list(metrics = ds_output("different.json", "json"),
+      other = ds_output("unselected.txt")))
+  cfg2 <- ds_runner("sdk_consumer", python, c(consumer, "{request_file}", "{output_dir}"),
+    inputs = list(selected = ds_input("json")),
+    outputs = list(received = ds_output("received.json", "json")))
+  trusted_hpc_call(register_dshpc_runner, cfg1)
+  trusted_hpc_call(register_dshpc_runner, cfg2)
+  job <- ds_job(label = "dsHPC", pipeline = ds_pipeline(list(
+    ds_pipeline_node("producer", ds_step_run_artifact("sdk_producer")),
+    ds_pipeline_node("consumer", ds_step_run_artifact("sdk_consumer"),
+      inputs = list(selected = ds_output_ref("producer", "metrics"))))))
+  handle <- trusted_hpc_call(ds_submit, job)
+  db <- dsHPC:::.db_connect()
+  on.exit(dsHPC:::.db_close(db), add = TRUE)
+  for (index in 1:2) {
+    dsHPC:::.worker_dispatch(db)
+    proc <- dsHPC:::.proc_registry[[paste0(handle$job_id, "_", index)]]
+    expect_false(is.null(proc))
+    if (is.null(proc)) stop("SDK integration runner did not dispatch: ",
+      paste(dsHPC:::.dag_steps(db, handle$job_id)$state, collapse = ";"), " errors=",
+      paste(dsHPC:::.dag_steps(db, handle$job_id)$error_message, collapse = ";"))
+    proc$wait(10000)
+    expect_false(proc$is_alive())
+    dsHPC:::.dshpc_settings_for_spec(dsHPC:::.store_get_spec(db, handle$job_id))
+    dsHPC:::.worker_reap(db)
+  }
+  expect_identical(dsHPC:::.store_get_job(db, handle$job_id)$state, "FINISHED")
+  outputs <- DBI::dbGetQuery(db, "SELECT name, content_sha256 FROM outputs WHERE job_id = ?",
+    params = list(handle$job_id))
+  expect_true(all(c("metrics", "received") %in% outputs$name))
+  expect_true(all(grepl("^[a-f0-9]{64}$", outputs$content_sha256)))
+  manifest <- jsonlite::read_json(file.path(home, "artifacts", handle$job_id,
+    "step_002", "input", "inputs.json"))
+  expect_identical(manifest$selected$output, "metrics")
+})
+
+test_that("delegation minimisation declarations survive typed request staging", {
+  file <- tempfile(fileext = ".csv")
+  on.exit(unlink(file), add = TRUE)
+  writeLines("x\n1", file)
+  cfg <- ds_runner("minimised", "python", c("fake.py", "{request_file}"),
+    inputs = list(data = ds_input("table")))
+  artifact <- ds_input_file(file, "table")
+  artifact$minimisation <- list(applied = TRUE, crop = list(origin = c(0, 0), size = c(4, 4)))
+  expect_silent(ds_test_runner(cfg, artifacts = list(data = artifact),
+    execute = function(request, output_dir) {
+      expect_true(request$inputs$data$minimisation$applied)
+    }))
+  artifact$minimisation$applied <- FALSE
+  expect_error(ds_test_runner(cfg, artifacts = list(data = artifact), execute = function(...) NULL),
+    "Invalid crop")
 })

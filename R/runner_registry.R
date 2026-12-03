@@ -97,8 +97,7 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
     return(invisible(FALSE))
   }
 
-  paths <- .dshpc_option("runner_registry_paths",
-    Sys.getenv("DSHPC_RUNNER_REGISTRY_PATHS", unset = ""))
+  paths <- .dshpc_option("runner_registry_paths", "")
   paths <- .parse_registry_paths(paths)
   if (length(paths) == 0) return(invisible(FALSE))
 
@@ -222,6 +221,12 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
   }
 
   .dshpc_validate_argv_runner(config)
+  container <- config$container %||% list()
+  if (!is.list(container)) stop("Runner container must be a mapping.", call. = FALSE)
+  effective <- config
+  effective$command <- container$command %||% config$container_command %||% config$command
+  effective$args_template <- container$args_template %||% config$container_args_template %||% config$args_template
+  .dshpc_validate_argv_runner(effective)
   config$protocol <- config$protocol %||% "argv_v1"
   if (!is.character(config$protocol) || length(config$protocol) != 1L ||
       is.na(config$protocol) || !config$protocol %in% c("argv_v1", "request_v1"))
@@ -299,8 +304,13 @@ register_dshpc_runner <- function(config, name = NULL, overwrite = FALSE) {
   "PYTHONDONTWRITEBYTECODE", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
 
 .dshpc_validate_argv_runner <- function(config) {
-  command <- tolower(basename(config$command))
+  if (!is.character(config$command) || length(config$command) != 1L ||
+      is.na(config$command) || !nzchar(config$command) || grepl("[\r\n{}]", config$command))
+    stop("Invalid runner command.", call. = FALSE)
+  command <- sub("\\.exe$", "", tolower(basename(config$command)))
   args <- config$args_template %||% character()
+  if (!is.character(args) || anyNA(args) || any(grepl("[\r\n]", args)))
+    stop("Runner arguments must be a character argv vector.", call. = FALSE)
   shell <- c("sh", "bash", "dash", "zsh", "ksh", "csh", "tcsh", "fish",
     "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "busybox")
   if (command %in% shell ||

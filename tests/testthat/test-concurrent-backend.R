@@ -57,11 +57,16 @@ concurrent_backend_external <- function(fixture, .local_envir = parent.frame()) 
   writeLines(c("#!/bin/sh", paste0("state=", shQuote(state)),
     "printf '%s\\n' \"$DSHPC_EXTERNAL_ID\" >> \"$state/cancelled\""), cancel)
   Sys.chmod(c(submit, status, cancel), "0755")
-  yaml::write_yaml(list(name = "remote_branch", command = "/bin/sh",
-    args_template = c("-c", paste(
-      "printf '%s\\n' \"$DSHPC_STEP_INDEX\" > \"$DSHPC_OUTPUT_DIR/value.txt\"")),
+  script <- file.path(fixture$home, "remote-branch.R")
+  writeLines('writeLines(Sys.getenv("DSHPC_STEP_INDEX"), file.path(Sys.getenv("DSHPC_OUTPUT_DIR"), "value.txt"))', script)
+  yaml::write_yaml(list(name = "remote_branch", command = file.path(R.home("bin"), "Rscript"),
+    args_template = c("--vanilla", script),
     resources = list(memory_mb = 32L, cpu_slots = 1L)),
     file.path(fixture$home, "runners", "remote_branch.yml"))
+  policy <- eval(substitute(setup_signed_test_policy(home),
+    list(home = fixture$home)), envir = .local_envir)
+  withr::local_options(list(dshpc.delegation_policy_file = policy$policy_file,
+    dshpc.delegation_python = policy$python), .local_envir = .local_envir)
   withr::local_options(list(dshpc.executor_backend = "external",
     dshpc.external_submit_cmd = submit, dshpc.external_status_cmd = status,
     dshpc.external_cancel_cmd = cancel), .local_envir = .local_envir)
@@ -74,6 +79,9 @@ concurrent_backend_complete <- function(state, index) {
   result <- processx::run("/bin/sh", script, timeout = 10,
     error_on_status = FALSE)
   expect_equal(result$status, 0L)
+  home <- dirname(state)
+  jid <- basename(dirname(dirname(script)))
+  sign_test_result(home, jid, index)
   writeLines("SUCCEEDED 0", file.path(state, paste0(id, ".status")))
 }
 
@@ -152,15 +160,16 @@ test_that("embedded DAG containers use container commands and overlap", {
   started <- file.path(fixture$home, paste0("started-", 1:2))
   release <- file.path(fixture$home, paste0("release-", 1:2))
   processx::run(Sys.which("mkfifo"), c(started, release), timeout = 5)
-  payload <- paste(
-    paste0("gate_home=", shQuote(fixture$home)), ";",
-    "printf '%s\\n' \"$DSHPC_STEP_INDEX\" > \"$gate_home/started-$DSHPC_STEP_INDEX\";",
-    "read release < \"$gate_home/release-$DSHPC_STEP_INDEX\";",
-    "printf '%s\\n' container > \"$DSHPC_OUTPUT_DIR/value.txt\"")
+  payload <- file.path(fixture$home, "container-branch.R")
+  writeLines(c(paste0("gate_home <- ", encodeString(fixture$home, quote = '\"')),
+    'index <- Sys.getenv("DSHPC_STEP_INDEX")',
+    'writeLines(index, file.path(gate_home, paste0("started-", index)))',
+    'readLines(file.path(gate_home, paste0("release-", index)), n = 1L)',
+    'writeLines("container", file.path(Sys.getenv("DSHPC_OUTPUT_DIR"), "value.txt"))'), payload)
   yaml::write_yaml(list(name = "embedded_container", command = "/missing/native/runner",
     args_template = "native-args-must-not-run",
     container = list(image = "fixture:latest", runtime = "docker", pull = "never",
-      command = "/bin/sh", args_template = c("-c", payload)),
+      command = file.path(R.home("bin"), "Rscript"), args_template = c("--vanilla", payload)),
     resources = list(memory_mb = 32L, cpu_slots = 1L)),
     file.path(fixture$home, "runners", "embedded_container.yml"))
   job_id <- "job_parallel_containers"
@@ -173,7 +182,7 @@ test_that("embedded DAG containers use container commands and overlap", {
     args <- readLines(file.path(fixture$home, "artifacts", job_id,
       sprintf("step_%03d", index), "docker-args"))
     expect_equal(args[match("--network", args) + 1L], "none")
-    expect_equal(args[match("fixture:latest", args) + 1L], "/bin/sh")
+    expect_equal(args[match("fixture:latest", args) + 1L], file.path(R.home("bin"), "Rscript"))
     expect_false(any(grepl("missing/native|native-args-must-not-run", args)))
   }
   for (path in release) {

@@ -75,7 +75,7 @@ test_that("DSLite rejects direct generic job submission and output loading", {
   expect_error(.dslite_fetch(owner,
     call("hpcStatusDS", call("hpcSubmitInternal",
       .dshpc_encode_test_arg(spec)))),
-    "literal value or an assigned server symbol", fixed = TRUE)
+    "does not allow expression: hpcSubmitInternal", fixed = TRUE)
   db <- dsHPC:::.db_connect()
   jobs_after <- DBI::dbGetQuery(db, "SELECT COUNT(*) AS n FROM jobs")$n
   dsHPC:::.db_close(db)

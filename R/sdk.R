@@ -334,9 +334,29 @@ ds_test_runner <- function(runner, params = list(), artifacts = list(), execute)
     artifact <- artifacts[[name]]
     if (!is.null(artifact)) {
       .sdk_named_list(artifact, "Input artifact")
-      if (!setequal(names(artifact), c("path", "kind", "sha256")) ||
+      if (!all(c("path", "kind", "sha256") %in% names(artifact)) ||
+          length(setdiff(names(artifact), c("path", "kind", "sha256", "minimisation"))) ||
           !identical(artifact$kind, contract$kind %||% "file"))
         stop("Input artifact does not match its contract.", call. = FALSE)
+      if (!is.null(artifact$minimisation)) {
+        declaration <- artifact$minimisation
+        .sdk_named_list(declaration, "Minimisation declaration")
+        if (length(setdiff(names(declaration), c("applied", "crop"))))
+          stop("Invalid minimisation declaration.", call. = FALSE)
+        .sdk_logical(declaration$applied, "Minimisation applied")
+        crop <- declaration$crop
+        if (!is.null(crop)) {
+          .sdk_named_list(crop, "Crop declaration")
+          if (!setequal(names(crop), c("origin", "size")) ||
+              !is.numeric(crop$origin) || !is.numeric(crop$size) ||
+              !length(crop$origin) || length(crop$origin) != length(crop$size) ||
+              anyNA(c(crop$origin, crop$size)) ||
+              any(!is.finite(c(crop$origin, crop$size))) ||
+              any(crop$origin < 0) || any(crop$size <= 0) ||
+              !isTRUE(declaration$applied))
+            stop("Invalid crop minimisation declaration.", call. = FALSE)
+        }
+      }
       source <- .sdk_regular_file(artifact$path)
       hash <- digest::digest(file = source, algo = "sha256")
       if (!identical(hash, artifact$sha256))
@@ -365,6 +385,8 @@ ds_test_runner <- function(runner, params = list(), artifacts = list(), execute)
       next
     }
     inputs[[name]] <- list(path = target, kind = contract$kind %||% "file", sha256 = hash)
+    if (!is.null(artifact$minimisation))
+      inputs[[name]]$minimisation <- artifact$minimisation
   }
   list(schema_version = 1L, params = step$config %||% list(), inputs = inputs)
 }
