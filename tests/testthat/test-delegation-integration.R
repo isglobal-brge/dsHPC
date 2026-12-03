@@ -1,0 +1,64 @@
+# Actual submit/worker/reap path, using separate processes and transport folders.
+# Confidential mode in this file is SIMULATED / NO HARDWARE CONFIDENTIALITY.
+for (delegation_test_mode in c("trusted", "confidential")) local({
+  mode <- delegation_test_mode
+  test_that(paste("external submission through SDK verifies", mode, "results before registration"), {
+    home <- setup_test_home()
+    on.exit(cleanup_test_home(home))
+    fixture <- setup_signed_test_policy(home, mode = mode)
+    scripts <- normalizePath(testthat::test_path("..", "delegation"))
+    submit <- file.path(home, "test-submit")
+    status <- file.path(home, "test-status")
+    writeLines(c("#!/bin/sh", "set -eu", paste("exec", shQuote(fixture$python),
+      shQuote(file.path(scripts, "integration_submit.py")), "--policy", shQuote(fixture$policy_file),
+      "--identities", shQuote(fixture$identity_dir))), submit)
+    writeLines(c("#!/bin/sh", "echo SUCCEEDED 0"), status)
+    Sys.chmod(c(submit, status), "0700")
+    withr::local_options(list(dshpc.home = home, dshpc.mode = "development",
+      dshpc.worker_autostart = FALSE, dshpc.executor_backend = "external",
+      dshpc.external_submit_cmd = submit, dshpc.external_status_cmd = status,
+      dshpc.max_retries = 0L, dshpc.backend_command_timeout_secs = 30))
+    runner <- dsHPC::ds_runner("delegation_integration", command = fixture$python,
+      args = c(file.path(scripts, "tiny_runner.py"), "{request_file}"),
+      params = list(scale = dsHPC::ds_param("integer", min = 1, max = 10)),
+      inputs = list(numbers = dsHPC::ds_input("numbers")),
+      outputs = list(result = dsHPC::ds_output("result.json", kind = "summary")),
+      resources = list(memory_mb = 64L, cpu_slots = 1L), timeout_secs = 30)
+    trusted_hpc_call(dsHPC::register_dshpc_runner, runner)
+    source <- file.path(home, "private-patient-filename.json")
+    writeLines(jsonlite::toJSON(0:100), source)
+    job <- dsHPC::ds_job(label = "dsHPC_integration", steps = list(dsHPC::ds_step_run_artifact(
+      "delegation_integration", params = list(scale = 2L),
+      artifacts = list(numbers = dsHPC::ds_input_file(source, kind = "numbers")))))
+    submitted <- trusted_hpc_call(dsHPC::ds_submit, job)
+    db <- dsHPC:::.db_connect()
+    on.exit(dsHPC:::.db_close(db), add = TRUE)
+    dsHPC:::.worker_dispatch(db)
+    step_dir <- file.path(home, "artifacts", submitted$job_id, "step_001")
+    expect_true(file.exists(file.path(step_dir, "delegation-result.json")))
+    dsHPC:::.worker_reap(db)
+    expect_equal(dsHPC:::.store_get_job(db, submitted$job_id)$state, "FINISHED")
+    rows <- DBI::dbGetQuery(db, "SELECT * FROM outputs WHERE job_id = ? AND kind = 'artifact_file'",
+      params = list(submitted$job_id))
+    expect_equal(nrow(rows), 1L)
+    expect_equal(jsonlite::fromJSON(rows$path_or_ref[[1]])$sum, 10100)
+    expect_match(rows$content_sha256[[1]], "^[0-9a-f]{64}$")
+    expect_match(rows$path_or_ref[[1]], "verified_step_001")
+    expect_error(dsHPC:::.dshpc_verify_delegated_result(db, submitted$job_id, 1L, step_dir), "already accepted")
+    expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM delegation_acceptances WHERE job_id = ?",
+      params = list(submitted$job_id))$n, 1L)
+
+    # A second completed transport has altered bytes before reaping. It cannot register.
+    attacked <- trusted_hpc_call(dsHPC::ds_submit, job)
+    dsHPC:::.worker_dispatch(db)
+    attacked_dir <- file.path(home, "artifacts", attacked$job_id, "step_001")
+    output <- file.path(attacked_dir, "output")
+    paths <- list.files(output, full.names = TRUE)
+    expect_gt(length(paths), 0L)
+    writeBin(charToRaw("tampered"), paths[[1]])
+    dsHPC:::.worker_reap(db)
+    expect_equal(dsHPC:::.store_get_job(db, attacked$job_id)$state, "FAILED")
+    expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM outputs WHERE job_id = ? AND kind = 'artifact_file'",
+      params = list(attacked$job_id))$n, 0L)
+  })
+})
