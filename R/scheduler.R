@@ -33,7 +33,7 @@
       nzchar(value) && !identical(value, "auto")) {
     return(value)
   }
-  env <- Sys.getenv("DSHPC_CELL_ID", unset = "")
+  env <- ""
   if (nzchar(env)) return(env)
   home <- .dshpc_home(must_exist = FALSE)
   home_key <- if (!is.null(home) && nzchar(home)) {
@@ -49,7 +49,7 @@
       nzchar(value) && !identical(value, "auto")) {
     return(value)
   }
-  env <- Sys.getenv("DSHPC_NODE_ID", unset = "")
+  env <- ""
   if (nzchar(env)) return(env)
   host <- Sys.info()[["nodename"]] %||% Sys.getenv("HOSTNAME", unset = "node")
   paste0(gsub("[^A-Za-z0-9_.-]", "_", host), "@", .scheduler_cell_id(settings))
@@ -57,7 +57,7 @@
 
 #' @keywords internal
 .scheduler_worker_id <- function(settings = .dshpc_settings()) {
-  existing <- .dshpc_env$.worker_id %||% Sys.getenv("DSHPC_WORKER_ID", unset = "")
+  existing <- .dshpc_env$.worker_id %||% ""
   if (nzchar(existing)) return(existing)
   paste(.scheduler_node_id(settings), Sys.getpid(), sep = ":")
 }
@@ -84,7 +84,7 @@
   }
   sysctl <- Sys.which("sysctl")
   if (nzchar(sysctl)) {
-    out <- tryCatch(system2(sysctl, c("-n", "hw.memsize"),
+    out <- tryCatch(.dshpc_system2(sysctl, c("-n", "hw.memsize"),
       stdout = TRUE, stderr = FALSE), error = function(e) character(0))
     bytes <- suppressWarnings(as.numeric(out[1]))
     if (is.finite(bytes)) return(as.integer(bytes / 1024^2))
@@ -138,7 +138,7 @@
 
   nvidia <- Sys.which("nvidia-smi")
   if (nzchar(nvidia)) {
-    out <- tryCatch(system2(nvidia,
+    out <- tryCatch(.dshpc_system2(nvidia,
       c("--query-gpu=index,memory.total,name",
         "--format=csv,noheader,nounits"),
       stdout = TRUE, stderr = FALSE), error = function(e) character(0))
@@ -748,6 +748,7 @@
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
   details <- list(
     r_version = paste(R.version$major, R.version$minor, sep = "."),
+    config_identity = .dshpc_config_identity(),
     pid = Sys.getpid(),
     process_start_time = tryCatch(as.numeric(ps::ps_create_time(ps::ps_handle())),
       error = function(e) NA_real_)

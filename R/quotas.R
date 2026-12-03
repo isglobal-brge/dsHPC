@@ -23,10 +23,17 @@
 .dshpc_settings <- function() {
   list(
     max_parallel_steps = .dshpc_parallel_steps(),
-    max_jobs_global = as.integer(.dshpc_option("max_jobs_global", 1000000L)),
-    max_jobs_per_user = as.numeric(.dshpc_option("max_jobs_per_user", Inf)),
+    backend_command_timeout_secs = .dshpc_option("backend_command_timeout_secs", 10),
+    backend_pull_timeout_secs = .dshpc_option("backend_pull_timeout_secs", 120),
+    backend_max_output_bytes = .dshpc_option("backend_max_output_bytes", 65536L),
+    runner_max_log_bytes = .dshpc_option("runner_max_log_bytes", 1048576L),
+    kubernetes_network_policy_enforced = .dshpc_option("kubernetes_network_policy_enforced", FALSE),
+    kubernetes_run_as_user = .dshpc_option("kubernetes_run_as_user", 65532L),
+    kubernetes_run_as_group = .dshpc_option("kubernetes_run_as_group", 65532L),
+    max_jobs_global = as.integer(.dshpc_option("max_jobs_global", 32L)),
+    max_jobs_per_user = as.numeric(.dshpc_option("max_jobs_per_user", 16L)),
     max_queued_jobs_global = as.integer(.dshpc_option("max_queued_jobs_global",
-      .dshpc_option("max_jobs_queued_global", 1000000L))),
+      .dshpc_option("max_jobs_queued_global", 256L))),
     max_steps_per_job = as.integer(.dshpc_option("max_steps_per_job", 50L)),
     max_spec_bytes = as.integer(.dshpc_option("max_spec_bytes", 10485760L)),
     default_timeout_secs = as.integer(.dshpc_option("default_timeout_secs", 86400L)),
@@ -44,7 +51,7 @@
     external_enforce_runner_concurrency = isTRUE(.dshpc_option("external_enforce_runner_concurrency", FALSE)),
     cell_id = as.character(.dshpc_option("cell_id", "auto")),
     node_id = as.character(.dshpc_option("node_id", "auto")),
-    worker_autostart = .dshpc_option("worker_autostart", "auto"),
+    worker_autostart = .dshpc_option("worker_autostart", FALSE),
     node_memory_mb = .dshpc_option("node_memory_mb", "auto"),
     memory_reserve_mb = as.integer(.dshpc_option("memory_reserve_mb", 2048L)),
     cpu_slots = .dshpc_option("cpu_slots", "auto"),
@@ -55,61 +62,61 @@
     scheduler_scan_limit = as.integer(.dshpc_option("scheduler_scan_limit", 100L)),
     default_runner_memory_mb = as.integer(.dshpc_option("default_runner_memory_mb", 1024L)),
     default_runner_cpu_slots = as.integer(.dshpc_option("default_runner_cpu_slots", 1L)),
-    slurm_sbatch = .dshpc_option("slurm_sbatch", Sys.getenv("DSHPC_SLURM_SBATCH", unset = "")),
-    slurm_squeue = .dshpc_option("slurm_squeue", Sys.getenv("DSHPC_SLURM_SQUEUE", unset = "")),
-    slurm_sacct = .dshpc_option("slurm_sacct", Sys.getenv("DSHPC_SLURM_SACCT", unset = "")),
-    slurm_scancel = .dshpc_option("slurm_scancel", Sys.getenv("DSHPC_SLURM_SCANCEL", unset = "")),
-    slurm_sinfo = .dshpc_option("slurm_sinfo", Sys.getenv("DSHPC_SLURM_SINFO", unset = "")),
-    slurm_partition = .dshpc_option("slurm_partition", Sys.getenv("DSHPC_SLURM_PARTITION", unset = "")),
-    slurm_account = .dshpc_option("slurm_account", Sys.getenv("DSHPC_SLURM_ACCOUNT", unset = "")),
-    slurm_qos = .dshpc_option("slurm_qos", Sys.getenv("DSHPC_SLURM_QOS", unset = "")),
-    slurm_time = .dshpc_option("slurm_time", Sys.getenv("DSHPC_SLURM_TIME", unset = "")),
+    slurm_sbatch = .dshpc_option("slurm_sbatch", ""),
+    slurm_squeue = .dshpc_option("slurm_squeue", ""),
+    slurm_sacct = .dshpc_option("slurm_sacct", ""),
+    slurm_scancel = .dshpc_option("slurm_scancel", ""),
+    slurm_sinfo = .dshpc_option("slurm_sinfo", ""),
+    slurm_partition = .dshpc_option("slurm_partition", ""),
+    slurm_account = .dshpc_option("slurm_account", ""),
+    slurm_qos = .dshpc_option("slurm_qos", ""),
+    slurm_time = .dshpc_option("slurm_time", ""),
     slurm_extra_args = .dshpc_option("slurm_extra_args", character(0)),
     slurm_request_optional_gpus = isTRUE(.dshpc_option("slurm_request_optional_gpus", FALSE)),
     kubernetes_kubectl = .dshpc_option("kubernetes_kubectl",
-      Sys.getenv("DSHPC_KUBERNETES_KUBECTL", unset = "")),
+      ""),
     kubernetes_context = .dshpc_option("kubernetes_context",
-      Sys.getenv("DSHPC_KUBERNETES_CONTEXT", unset = "")),
+      ""),
     kubernetes_namespace = .dshpc_option("kubernetes_namespace",
-      Sys.getenv("DSHPC_KUBERNETES_NAMESPACE", unset = "default")),
+      "default"),
     kubernetes_service_account = .dshpc_option("kubernetes_service_account",
-      Sys.getenv("DSHPC_KUBERNETES_SERVICE_ACCOUNT", unset = "")),
+      ""),
     kubernetes_image = .dshpc_option("kubernetes_image",
-      Sys.getenv("DSHPC_KUBERNETES_IMAGE", unset = "")),
+      ""),
     kubernetes_image_pull_policy = .dshpc_option("kubernetes_image_pull_policy",
-      Sys.getenv("DSHPC_KUBERNETES_IMAGE_PULL_POLICY", unset = "IfNotPresent")),
+      "IfNotPresent"),
     kubernetes_pvc = .dshpc_option("kubernetes_pvc",
-      Sys.getenv("DSHPC_KUBERNETES_PVC", unset = "")),
+      ""),
     kubernetes_mount_path = .dshpc_option("kubernetes_mount_path",
-      Sys.getenv("DSHPC_KUBERNETES_MOUNT_PATH", unset = "")),
+      ""),
     kubernetes_backoff_limit = as.integer(.dshpc_option("kubernetes_backoff_limit",
-      Sys.getenv("DSHPC_KUBERNETES_BACKOFF_LIMIT", unset = "0"))),
+      "0")),
     kubernetes_ttl_seconds_after_finished = as.integer(
       .dshpc_option("kubernetes_ttl_seconds_after_finished",
-        Sys.getenv("DSHPC_KUBERNETES_TTL_SECONDS_AFTER_FINISHED", unset = "86400"))),
+        "86400")),
     backend_gpu_count = .dshpc_option("backend_gpu_count",
-      Sys.getenv("DSHPC_BACKEND_GPU_COUNT", unset = "auto")),
+      "auto"),
     backend_request_optional_gpus = .dshpc_option("backend_request_optional_gpus",
-      Sys.getenv("DSHPC_BACKEND_REQUEST_OPTIONAL_GPUS", unset = "auto")),
+      "auto"),
     backend_capabilities_cmd = .dshpc_option("backend_capabilities_cmd",
-      Sys.getenv("DSHPC_BACKEND_CAPABILITIES_CMD", unset = "")),
+      ""),
     backend_capabilities_ttl_secs = as.numeric(.dshpc_option("backend_capabilities_ttl_secs",
-      Sys.getenv("DSHPC_BACKEND_CAPABILITIES_TTL_SECS", unset = "30"))),
+      "30")),
     container_runtime = .dshpc_option("container_runtime",
-      Sys.getenv("DSHPC_CONTAINER_RUNTIME", unset = "auto")),
+      "auto"),
     container_pull = .dshpc_option("container_pull",
-      Sys.getenv("DSHPC_CONTAINER_PULL", unset = "missing")),
+      "missing"),
     container_network = .dshpc_option("container_network",
-      Sys.getenv("DSHPC_CONTAINER_NETWORK", unset = "none")),
+      "none"),
     container_extra_args = .dshpc_option("container_extra_args", character(0)),
-    container_run_as_current_user = isTRUE(.dshpc_option("container_run_as_current_user", FALSE)),
-    external_submit_cmd = .dshpc_option("external_submit_cmd", Sys.getenv("DSHPC_EXTERNAL_SUBMIT_CMD", unset = "")),
-    external_status_cmd = .dshpc_option("external_status_cmd", Sys.getenv("DSHPC_EXTERNAL_STATUS_CMD", unset = "")),
-    external_cancel_cmd = .dshpc_option("external_cancel_cmd", Sys.getenv("DSHPC_EXTERNAL_CANCEL_CMD", unset = "")),
+    container_run_as_current_user = isTRUE(.dshpc_option("container_run_as_current_user", TRUE)),
+    external_submit_cmd = .dshpc_option("external_submit_cmd", ""),
+    external_status_cmd = .dshpc_option("external_status_cmd", ""),
+    external_cancel_cmd = .dshpc_option("external_cancel_cmd", ""),
     backend_path_mappings = .dshpc_option("backend_path_mappings",
-      .dshpc_option("path_mappings", Sys.getenv("DSHPC_BACKEND_PATH_MAPPINGS", unset = ""))),
+      .dshpc_option("path_mappings", "")),
     runner_registry_paths = .dshpc_option("runner_registry_paths",
-      Sys.getenv("DSHPC_RUNNER_REGISTRY_PATHS", unset = "")),
+      ""),
     runner_registry_autosync = .dshpc_option("runner_registry_autosync", TRUE),
     runner_registry_sync_secs = as.numeric(.dshpc_option("runner_registry_sync_secs", 30)),
     runner_overrides = .dshpc_option("runner_overrides", list()))
@@ -124,4 +131,46 @@
       call. = FALSE)
   }
   as.integer(value)
+}
+
+# Bound copies and registration independently of the runner's declared resources.
+.dshpc_assert_artifact_budget <- function(path, kind = c("input", "output")) {
+  kind <- match.arg(kind)
+  if (is.null(path) || !length(path) || !file.exists(path)) return(invisible(TRUE))
+  max_files <- .dshpc_option("max_artifact_files", 4096L)
+  max_bytes <- .dshpc_option(paste0("max_", kind, "_bytes"), 268435456)
+  pending <- path
+  count <- 0L
+  bytes <- 0
+  while (length(pending)) {
+    current <- pending[[1L]]
+    pending <- pending[-1L]
+    if (.dshpc_path_is_symlink(current))
+      stop("Artifact budget cannot follow symlinks.", call. = FALSE)
+    count <- count + 1L
+    if (count > max_files) stop("Artifact file-count quota exceeded.", call. = FALSE)
+    if (dir.exists(current)) {
+      children <- list.files(current, all.files = TRUE, full.names = TRUE, no.. = TRUE)
+      if (count + length(children) + length(pending) > max_files)
+        stop("Artifact file-count quota exceeded.", call. = FALSE)
+      pending <- c(pending, children)
+    } else {
+      info <- .Call(C_dshpc_file_identity, current)
+      if (!isTRUE(info$regular) || !identical(as.numeric(info$nlink), 1))
+        stop("Artifact must be a regular file with one link.", call. = FALSE)
+      bytes <- bytes + info$size
+      if (!is.finite(bytes) || bytes > max_bytes)
+        stop("Artifact ", kind, " byte quota exceeded.", call. = FALSE)
+    }
+  }
+  invisible(TRUE)
+}
+
+.dshpc_check_disk_budget <- function() {
+  home <- .dshpc_home()
+  free <- .Call(C_dshpc_free_disk, home)
+  minimum <- .dshpc_option("min_free_disk_bytes", 67108864L)
+  if (length(free) != 1L || !is.finite(free) || free < minimum)
+    stop("dsHPC storage is below its free-space watermark; operator cleanup is required.", call. = FALSE)
+  invisible(TRUE)
 }

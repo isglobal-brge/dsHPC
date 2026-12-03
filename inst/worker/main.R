@@ -1,15 +1,8 @@
 #!/usr/bin/env Rscript
-# dsHPC Worker Daemon
-# Launched by .dshpc_worker_start() as a background R process.
-# Usage: Rscript main.R /srv/dshpc
-
+# Usage: Rscript main.R /etc/dshpc/worker.yml
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) < 1) {
-  stop("Usage: Rscript main.R <DSHPC_HOME>")
-}
-
-dshpc_home <- args[1]
-options(dshpc.home = dshpc_home)
-
+if (length(args) != 1L || !file.exists(args[[1L]]) || dir.exists(args[[1L]]))
+  stop("Usage: Rscript main.R <operator-config.yml>")
+Sys.setenv(DSHPC_WORKER = "1", DSHPC_CONFIG_FILE = normalizePath(args[[1L]]))
 library(dsHPC)
 dsHPC:::.worker_main()

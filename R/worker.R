@@ -6,7 +6,9 @@
 
 #' Start the worker daemon (admin/setup helper, NOT auto-start)
 #' @keywords internal
-.dshpc_worker_start <- function() {
+.dshpc_worker_start <- function(explicit = TRUE) {
+  if (!isTRUE(explicit) && !.dshpc_should_autostart_worker()) return(invisible(FALSE))
+  config <- .dshpc_load_config(required = TRUE)
   home <- .dshpc_home()
   active <- tryCatch({
     db <- .db_connect()
@@ -50,6 +52,8 @@
   r_libs <- paste(.libPaths(), collapse = .Platform$path.sep)
   worker_env <- c(
     DSHPC_WORKER = "1",
+    DSHPC_CONFIG_FILE = config$path,
+    PATH = Sys.getenv("PATH", "/usr/local/bin:/usr/bin:/bin"),
     R_LIBS = r_libs,
     MKL_SERVICE_FORCE_INTEL = "0",
     MKL_THREADING_LAYER = "GNU"
@@ -58,15 +62,15 @@
     cmd <- "/usr/bin/env"
     args <- c("MKL_SERVICE_FORCE_INTEL=0", "MKL_THREADING_LAYER=GNU",
               "DSHPC_WORKER=1", paste0("R_LIBS=", r_libs),
-              setsid, "-f", rscript, worker_script, home)
+              setsid, "-f", rscript, worker_script, config$path)
   } else {
     cmd <- rscript
-    args <- c(worker_script, home)
+    args <- c(worker_script, config$path)
   }
   proc <- .dshpc_with_private_umask(processx::process$new(
     command = cmd, args = args,
     stdout = log_file, stderr = log_file,
-    env = c("current", worker_env),
+    env = worker_env,
     cleanup = FALSE, cleanup_tree = FALSE))
   tryCatch(Sys.chmod(log_file, "0660", use_umask = FALSE),
            error = function(e) NULL)
@@ -261,7 +265,7 @@
   kill <- Sys.which("kill")
   if (nzchar(kill)) {
     status <- tryCatch(
-      system2(kill, c(paste0("-", as.integer(signal)), as.character(pid)),
+      .dshpc_system2(kill, c(paste0("-", as.integer(signal)), as.character(pid)),
               stdout = FALSE, stderr = FALSE),
       error = function(e) 1L)
     if (identical(as.integer(status), 0L)) return(invisible(TRUE))
@@ -282,6 +286,7 @@
     worker_id = .dshpc_env$.worker_id %||% NA_character_,
     cell_id = .dshpc_env$.cell_id %||% NA_character_,
     leader = isTRUE(.dshpc_env$.worker_is_leader),
+    config_identity = .dshpc_config_identity(),
     alive = TRUE,
     last_heartbeat = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"),
     uptime_secs = as.numeric(difftime(Sys.time(),
@@ -306,11 +311,13 @@
     if (!is.null(leader)) {
       worker <- DBI::dbGetQuery(db,
         "SELECT worker_id, cell_id, node_id, hostname, pid, state,
-                started_at, last_heartbeat, resources_json
+                started_at, last_heartbeat, resources_json, details_json
          FROM worker_nodes WHERE worker_id = ?",
         params = list(leader$holder))
       if (nrow(worker) > 0) {
         row <- as.list(worker[1, ])
+        details <- tryCatch(jsonlite::fromJSON(row$details_json), error = function(e) NULL)
+        row$config_identity <- details$config_identity %||% NA_character_
         return(c(list(alive = TRUE, leader = leader), row))
       }
       return(list(alive = TRUE, leader = leader, worker_id = leader$holder))
@@ -326,13 +333,16 @@
     last <- as.POSIXct(h$last_heartbeat, format = "%Y-%m-%dT%H:%M:%OS", tz = "UTC")
     stale <- as.numeric(difftime(Sys.time(), last, units = "secs")) > 30
     list(alive = !stale && .pid_is_alive(h$pid), pid = h$pid,
-         last_heartbeat = h$last_heartbeat, stale = stale)
+         last_heartbeat = h$last_heartbeat, stale = stale,
+         config_identity = h$config_identity %||% NA_character_)
   }, error = function(e) list(alive = FALSE, reason = e$message))
 }
 
 #' Main worker loop (runs inside the worker process)
 #' @keywords internal
 .worker_main <- function() {
+  config <- .dshpc_load_config(required = TRUE)
+  startup_identity <- config$identity
   # The dedicated worker keeps every newly created artifact owner/group-only.
   # Rock and the worker should share a Unix group when they use different UIDs.
   Sys.umask("0007")
@@ -369,6 +379,10 @@
     .dshpc_env$.worker_id, ", cell ", .dshpc_env$.cell_id, ")")
 
   repeat {
+    if (!identical(.dshpc_config_identity(), startup_identity)) {
+      .worker_log("Operator configuration changed; worker restart required.")
+      break
+    }
     tryCatch({
       is_leader <- .scheduler_renew_worker_leader(db, .dshpc_env$.worker_id,
         resources = resources)
@@ -881,16 +895,39 @@
                                            external_status = NULL,
                                            settings = .dshpc_settings(),
                                            attempt_id = NULL) {
+  state <- DBI::dbGetQuery(db, "SELECT state FROM steps WHERE job_id = ? AND step_index = ?",
+    params = list(jid, as.integer(sidx)))
+  if (nrow(state) != 1L || state$state[[1L]] %in% c("done", "failed"))
+    return(invisible(FALSE))
   is_dag <- isTRUE(as.logical(.store_get_job(db, jid)$dag))
   if (is_dag && !is.null(attempt_id) &&
       !.dag_reap_current(db, jid, sidx, attempt_id)) return(invisible(FALSE))
   output_validation_failed <- FALSE
+  delegated_receipt <- NULL
+  contracts <- list()
   if (identical(as.integer(exit_code), 0L)) {
-    output_ref <- file.path("artifacts", jid,
-      sprintf("step_%03d", sidx), "output")
+    output_ref <- file.path("artifacts", jid, sprintf("step_%03d", sidx), "output")
     out_dir <- file.path(.dshpc_home(), output_ref)
     valid <- tryCatch({
+      row <- DBI::dbGetQuery(db, "SELECT external_backend FROM steps WHERE job_id = ? AND step_index = ?",
+        params = list(jid, as.integer(sidx)))
+      if (nrow(row) && !is.na(row$external_backend[[1L]]) && nzchar(row$external_backend[[1L]])) {
+        delegated_receipt <- .dshpc_verify_delegated_result(db, jid, sidx,
+          dirname(out_dir), attempt_id = attempt_id, settings = settings)
+        out_dir <- delegated_receipt$output_dir
+        output_ref <- substring(out_dir, nchar(.dshpc_home()) + 2L)
+      }
       .dshpc_validate_job_artifact_path(out_dir, jid, check_tree = TRUE)
+      .dshpc_assert_artifact_budget(out_dir, "output")
+      runner_config <- .load_runner_config(runner_name)
+      if (is.null(runner_config)) stop("Runner contract is unavailable.")
+      contracts <- .dshpc_validate_output_contract(out_dir, runner_config)
+      if (identical(runner_config$protocol, "request_v1")) {
+        actual <- list.files(out_dir, all.files = TRUE, no.. = TRUE,
+          full.names = TRUE, recursive = TRUE)
+        declared <- vapply(contracts, `[[`, character(1), "path")
+        if (length(setdiff(actual, declared))) stop("Runner produced an undeclared output.")
+      }
       TRUE
     }, error = function(e) FALSE)
     if (!isTRUE(valid)) {
@@ -918,19 +955,20 @@
       return(invisible(FALSE))
     }
     if (identical(as.integer(exit_code), 0L)) {
-      output_ref <- file.path("artifacts", jid,
-                               sprintf("step_%03d", sidx), "output")
-      out_dir <- .dshpc_resolve_job_artifact_ref(output_ref, jid,
-        check_tree = TRUE)
-      if (dir.exists(out_dir)) {
-        files <- list.files(out_dir, all.files = TRUE, no.. = TRUE,
-          full.names = TRUE)
+      if (!is.null(delegated_receipt))
+        .dshpc_accept_delegated_result(db, jid, sidx, delegated_receipt)
+      out_dir <- .dshpc_resolve_job_artifact_ref(output_ref, jid, check_tree = TRUE)
+      if (length(contracts)) {
+        for (name in names(contracts)) {
+          item <- contracts[[name]]
+          .db_register_output(db, jid, sidx, name, "artifact_file", item$path,
+            item$size_bytes, safe_for_client = FALSE)
+        }
+      } else if (dir.exists(out_dir)) {
+        files <- list.files(out_dir, all.files = TRUE, no.. = TRUE, full.names = TRUE)
         for (f in files) {
-          mode <- if (dir.exists(f)) "0770" else "0660"
-          tryCatch(Sys.chmod(f, mode, use_umask = FALSE),
-                   error = function(e) NULL)
-          .db_register_output(db, jid, sidx, basename(f),
-            "artifact_file", f, file.info(f)$size, safe_for_client = FALSE)
+          .db_register_output(db, jid, sidx, basename(f), "artifact_file", f,
+            file.info(f)$size, safe_for_client = FALSE)
         }
       }
       updates <- list(state = "done", exit_code = 0L,
@@ -989,6 +1027,8 @@
     .worker_log("Reap error for ", jid, " step ", sidx, ": ",
       conditionMessage(e))
   })
+  if (isTRUE(committed) && !is.null(delegated_receipt))
+    tryCatch(.dshpc_delegation_committed(delegated_receipt, settings), error = function(e) NULL)
   if (isTRUE(committed) && isTRUE(advance_after_commit)) {
     tryCatch(.executor_advance(db, jid),
       error = function(e) {

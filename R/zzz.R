@@ -48,7 +48,7 @@
   }, error = function(e) NULL)
   tryCatch(.dshpc_sync_runner_registries(force = TRUE), error = function(e) NULL)
   if (.dshpc_should_autostart_worker()) {
-    tryCatch(.dshpc_worker_start(), error = function(e) NULL)
+    tryCatch(.dshpc_worker_start(explicit = FALSE), error = function(e) NULL)
   }
   invisible(NULL)
 }
@@ -67,7 +67,7 @@
 
 #' @keywords internal
 .dshpc_should_autostart_worker <- function() {
-  mode <- .dshpc_option("worker_autostart", "auto")
+  mode <- .dshpc_option("worker_autostart", FALSE)
   if (isFALSE(mode)) return(FALSE)
   if (identical(Sys.getenv("DSHPC_WORKER", unset = ""), "1")) return(FALSE)
   if (identical(Sys.getenv("DSHPC_DISABLE_AUTOSTART", unset = ""), "1")) return(FALSE)
@@ -97,16 +97,20 @@
 
 #' @keywords internal
 .dshpc_option <- function(name, default = NULL) {
-  value <- getOption(paste0("dshpc.", name), NULL)
-  if (!is.null(value)) return(value)
-  value <- getOption(paste0("default.dshpc.", name), NULL)
-  if (!is.null(value)) return(value)
-
-  env_name <- paste0("DSHPC_", toupper(gsub("[^A-Za-z0-9]+", "_", name)))
-  env_value <- Sys.getenv(env_name, unset = NA_character_)
-  if (!is.na(env_value) && nzchar(env_value)) return(env_value)
-
-  default
+  config <- .dshpc_load_config()
+  if (!is.null(config)) {
+    value <- config$values[[name]] %||% default
+  } else {
+    value <- getOption(paste0("dshpc.", name), NULL)
+    if (is.null(value)) value <- getOption(paste0("default.dshpc.", name), NULL)
+    if (is.null(value)) {
+      env_name <- paste0("DSHPC_", toupper(gsub("[^A-Za-z0-9]+", "_", name)))
+      env_value <- Sys.getenv(env_name, unset = NA_character_)
+      if (!is.na(env_value) && nzchar(env_value)) value <- env_value
+    }
+    value <- value %||% default
+  }
+  .dshpc_parse_option(name, value, default)
 }
 
 #' Evaluate one storage operation with owner/group-only default permissions
@@ -309,7 +313,7 @@
   kill <- Sys.which("kill")
   if (nzchar(kill)) {
     status <- tryCatch(
-      system2(kill, c("-0", as.character(pid)), stdout = FALSE, stderr = FALSE),
+      .dshpc_system2(kill, c("-0", as.character(pid)), stdout = FALSE, stderr = FALSE),
       error = function(e) 1L)
     return(identical(as.integer(status), 0L))
   }

@@ -95,6 +95,7 @@ test_that("staged input manifests and copied files are group-private", {
   source_step <- dsHPC:::.ensure_step_dir("job_stage", 1L)
   writeLines("private", file.path(source_step, "output", "values.txt"))
   dsHPC:::.store_update_step(db, "job_stage", 1L,
+    state = "done",
     output_ref = file.path("artifacts", "job_stage", "step_001", "output"))
   target_step <- dsHPC:::.ensure_step_dir("job_stage", 2L)
   input_root <- dsHPC:::.stage_step_inputs(db, "job_stage",
@@ -116,8 +117,8 @@ test_that("generated worker scripts set a private umask", {
   configure_path <- testthat::test_path("..", "..", "configure")
   if (file.exists(configure_path)) {
     configure <- readLines(configure_path, warn = FALSE)
-    expect_true(any(grepl("^umask 0007$", configure)))
-    expect_false(any(grepl("chmod 0777", configure, fixed = TRUE)))
+    expect_false(any(grepl("install.packages|chown|mkdir|chmod", configure)))
+    expect_true(any(grepl("^exit 0$", configure)))
   }
 
   systemd_path <- system.file("systemd", "dshpc-worker.service",

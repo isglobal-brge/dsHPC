@@ -7,10 +7,10 @@ Documentation=https://github.com/isglobal-brge/dsFlower-framework
 Type=simple
 User=rock
 Group=rock
-Environment=DSHPC_HOME=/srv/dshpc
-ExecStart=/usr/bin/Rscript /usr/local/lib/R/site-library/dsHPC/worker/main.R ${DSHPC_HOME}
+Environment=DSHPC_CONFIG_FILE=/etc/dshpc/worker.yml
+ExecStart=/usr/bin/Rscript /usr/local/lib/R/site-library/dsHPC/worker/main.R ${DSHPC_CONFIG_FILE}
 WorkingDirectory=/srv/dshpc
-Restart=always
+Restart=on-failure
 RestartSec=5
 UMask=0007
 StandardOutput=append:/srv/dshpc/worker.log

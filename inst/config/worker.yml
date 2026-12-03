@@ -1,0 +1,24 @@
+schema_version: 1
+mode: production
+home: /srv/dshpc
+# Replace with the SHA-256 identity of the approved immutable runtime bundle.
+runtime_revision: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+worker_autostart: false
+executor_backend: embedded
+max_parallel_steps: 2
+max_jobs_global: 32
+max_jobs_per_user: 16
+max_queued_jobs_global: 256
+max_steps_per_job: 50
+default_timeout_secs: 3600
+backend_command_timeout_secs: 10
+backend_pull_timeout_secs: 120
+max_input_bytes: 268435456
+max_output_bytes: 268435456
+max_artifact_files: 4096
+min_free_disk_bytes: 67108864
+container_network: none
+container_run_as_current_user: true
+# Kubernetes requires a CNI known to enforce NetworkPolicy, then set:
+# kubernetes_network_policy_enforced: true
+# External execution additionally requires delegation_policy_file.
