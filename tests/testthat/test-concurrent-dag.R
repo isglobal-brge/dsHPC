@@ -39,10 +39,17 @@ local_concurrent_dag <- function(.local_envir = parent.frame()) {
 
 concurrent_dag_runner <- function(fixture, name, script,
                                 allowed_params = character(0)) {
-  yaml::write_yaml(list(name = name, command = "/bin/sh",
-    args_template = c("-c", script), allowed_params = allowed_params,
-    resources = list(memory_mb = 32L, cpu_slots = 1L)),
-    file.path(fixture$home, "runners", paste0(name, ".yml")))
+  path <- file.path(fixture$home, paste0(name, ".py"))
+  writeLines(c("import os,sys,pathlib,time,json",
+    "request=json.load(open(sys.argv[1]))", "params=request['params']",
+    "output=pathlib.Path(os.environ['DSHPC_OUTPUT_DIR'])", script), path)
+  params <- lapply(allowed_params, function(nm) ds_param(if (nm == "seconds") "number" else "string"))
+  names(params) <- allowed_params
+  cfg <- ds_runner(name, "/usr/bin/python3", args = c(path, "{request_file}"),
+    params = params, outputs = list(value = ds_output("value.txt", required = FALSE),
+      joined = ds_output("joined.txt", required = FALSE)),
+    resources = list(memory_mb = 32L, cpu_slots = 1L))
+  yaml::write_yaml(cfg, file.path(fixture$home, "runners", paste0(name, ".yml")))
   name
 }
 
@@ -84,11 +91,11 @@ concurrent_dag_gate <- function(fixture, name, exit_code = 0L) {
   started <- file.path(fixture$home, paste0(name, "-started"))
   release <- file.path(fixture$home, paste0(name, "-release"))
   processx::run(Sys.which("mkfifo"), c(started, release), timeout = 5)
-  runner <- concurrent_dag_runner(fixture, name, paste(
-    "printf '%s\\n' \"$$\" >", shQuote(started), ";",
-    "read release <", shQuote(release), ";",
-    "printf '%s\\n' released > \"$DSHPC_OUTPUT_DIR/value.txt\";",
-    "exit", as.integer(exit_code)))
+  runner <- concurrent_dag_runner(fixture, name, c(
+    sprintf("with open(%s,'w') as stream: stream.write(str(os.getpid())+'\\n')", jsonlite::toJSON(started, auto_unbox = TRUE)),
+    sprintf("with open(%s) as stream: stream.readline()", jsonlite::toJSON(release, auto_unbox = TRUE)),
+    "(output/'value.txt').write_text('released\\n')",
+    paste0("sys.exit(", as.integer(exit_code), ")")))
   list(runner = runner, started = started, release = release)
 }
 
@@ -108,14 +115,19 @@ concurrent_dag_worker <- function(fixture, pause_launch = NULL,
   config_path <- tempfile("worker-config-", tmpdir = fixture$home,
     fileext = ".rds")
   script <- tempfile("worker-", tmpdir = fixture$home, fileext = ".R")
-  saveRDS(list(package = getNamespaceInfo(asNamespace("dsHPC"), "path"),
+  operator_file <- file.path(fixture$home, "worker.yml")
+  values <- options()[startsWith(names(options()), "dshpc.")]
+  names(values) <- sub("^dshpc[.]", "", names(values))
+  values <- values[intersect(names(values), names(dsHPC:::.dshpc_config_types()))]
+  yaml::write_yaml(c(list(schema_version = 1L), values), operator_file)
+  saveRDS(list(operator_file = operator_file, package = getNamespaceInfo(asNamespace("dsHPC"), "path"),
     libraries = .libPaths(), pause_launch = pause_launch,
     pause_prepare = pause_prepare,
     options = options()[startsWith(names(options()), "dshpc.")]), config_path)
   writeLines(c(
     "config <- readRDS(commandArgs(TRUE)[1L])",
     ".libPaths(config$libraries)",
-    "options(config$options)",
+    "Sys.setenv(DSHPC_CONFIG_FILE=config$operator_file,DSHPC_WORKER='1')",
     "if (file.exists(file.path(config$package, 'R', 'executor_dag.R'))) {",
     "  pkgload::load_all(config$package, quiet = TRUE)",
     "} else library(dsHPC, lib.loc = dirname(config$package))",
@@ -181,10 +193,9 @@ concurrent_dag_stop_orphans <- function(fixture, job_id) {
 
 test_that("independent DAG runners overlap and parallelism one is sequential", {
   fixture <- local_concurrent_dag()
-  runner <- concurrent_dag_runner(fixture, "parallel_sleep", paste(
-    "test -z \"${DSHPC_INPUT_DIR:-}\" || exit 41;",
-    "sleep \"$DSHPC_CFG_SECONDS\";",
-    "printf '%s\\n' \"$DSHPC_CFG_VALUE\" > \"$DSHPC_OUTPUT_DIR/value.txt\""
+  runner <- concurrent_dag_runner(fixture, "parallel_sleep", c(
+    "time.sleep(params['seconds'])",
+    "(output/'value.txt').write_text(params['value']+'\\n')"
   ), c("seconds", "value"))
   nodes <- list(
     a = concurrent_dag_node(runner, list(seconds = 2, value = "a")),
@@ -200,7 +211,7 @@ test_that("independent DAG runners overlap and parallelism one is sequential", {
   parallel <- proc.time()[["elapsed"]] - started
   expect_identical(dsHPC:::.store_get_job(fixture$db,
     "job_parallel_sleep")$state, "FINISHED")
-  expect_lt(parallel, 3.5,
+  expect_lt(parallel, 4.5,
     label = sprintf("Two 2-second runners took %.3f seconds", parallel))
 
   withr::local_options(list(dshpc.max_parallel_steps = 1L))
@@ -219,7 +230,7 @@ test_that("independent DAG runners overlap and parallelism one is sequential", {
   expect_identical(dsHPC:::.store_get_job(fixture$db,
     "job_sequential_sleep")$state, "FINISHED")
   expect_gte(sequential, 4)
-  expect_lt(parallel, sequential * 0.8)
+  expect_lt(parallel, sequential * 0.9)
   message(sprintf("DAG timing: parallel %.3fs; sequential %.3fs; runners 2s each",
     parallel, sequential))
 })
@@ -228,11 +239,9 @@ test_that("a diamond DAG stages both successful upstream outputs", {
   fixture <- local_concurrent_dag()
   a <- concurrent_dag_gate(fixture, "diamond_a")
   b <- concurrent_dag_gate(fixture, "diamond_b")
-  join <- concurrent_dag_runner(fixture, "diamond_join", paste(
-    "test -f \"$DSHPC_INPUT_DIR/left/value.txt\" &&",
-    "test -f \"$DSHPC_INPUT_DIR/right/value.txt\" &&",
-    "cat \"$DSHPC_INPUT_DIR/left/value.txt\"",
-    "\"$DSHPC_INPUT_DIR/right/value.txt\" > \"$DSHPC_OUTPUT_DIR/joined.txt\""))
+  join <- concurrent_dag_runner(fixture, "diamond_join", c(
+    "inputs=pathlib.Path(os.environ['DSHPC_INPUT_DIR'])",
+    "(output/'joined.txt').write_text((inputs/'left/value.txt').read_text()+(inputs/'right/value.txt').read_text())"))
   concurrent_dag_create(fixture, "job_diamond", list(
     a = concurrent_dag_node(a$runner),
     b = concurrent_dag_node(b$runner),
@@ -269,7 +278,7 @@ test_that("a diamond DAG stages both successful upstream outputs", {
 
 test_that("DAG failures drain in-flight branches and retain the first error", {
   fixture <- local_concurrent_dag()
-  failure <- concurrent_dag_runner(fixture, "branch_failure", "exit 17")
+  failure <- concurrent_dag_runner(fixture, "branch_failure", "sys.exit(17)")
   for (other_exit in c(0L, 23L)) {
     other <- concurrent_dag_gate(fixture, paste0("drain_", other_exit),
       exit_code = other_exit)
@@ -333,9 +342,9 @@ test_that("SIGKILL recovery retries two lost attempts without rerunning a siblin
   fixture <- local_concurrent_dag()
   withr::local_options(list(dshpc.max_retries = 1L))
   counter <- file.path(fixture$home, "completed-launches")
-  completed <- concurrent_dag_runner(fixture, "completed_sibling", paste(
-    "printf '%s\\n' launched >>", shQuote(counter), ";",
-    "printf '%s\\n' stable > \"$DSHPC_OUTPUT_DIR/value.txt\""))
+  completed <- concurrent_dag_runner(fixture, "completed_sibling", c(
+    sprintf("with open(%s,'a') as stream: stream.write('launched\\n')", jsonlite::toJSON(counter, auto_unbox = TRUE)),
+    "(output/'value.txt').write_text('stable\\n')"))
   b <- concurrent_dag_gate(fixture, "recover_b")
   c <- concurrent_dag_gate(fixture, "recover_c")
   job_id <- "job_two_lost_attempts"

@@ -1,3 +1,12 @@
+write_backend_fixture <- function(home, name, filename = "ok.txt", value = "ok",
+                                   resources = list(memory_mb = 64L, cpu_slots = 1L)) {
+  script <- file.path(home, paste0(name, ".py"))
+  writeLines(c("import pathlib,sys", "pathlib.Path(sys.argv[1],sys.argv[2]).write_text(sys.argv[3]+'\\n')"), script)
+  yaml::write_yaml(list(name = name, command = "/usr/bin/python3",
+    args_template = c(script, "{output_dir}", filename, value), resources = resources),
+    file.path(home, "runners", paste0(name, ".yml")))
+}
+
 test_that("executor backend status reports embedded and missing slurm", {
   withr::local_options(list(dshpc.executor_backend = "embedded"))
   embedded <- dsHPC:::.executor_backend_status()
@@ -24,11 +33,12 @@ test_that("executor backend status reports embedded and missing slurm", {
 
 test_that("external backends delegate local resources unless configured otherwise", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   writeLines(c(
     "name: heavy",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'true']",
+    "command: /usr/bin/true",
+    "args_template: []",
     "resources:",
     "  memory_mb: 8192",
     "  cpu_slots: 4",
@@ -42,7 +52,7 @@ test_that("external backends delegate local resources unless configured otherwis
     dshpc.memory_reserve_mb = 0,
     dshpc.cpu_slots = 1
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -66,6 +76,7 @@ test_that("external backends delegate local resources unless configured otherwis
 
 test_that("external command backend can submit and reap an artifact step", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   submit <- file.path(bin, "submit")
@@ -73,6 +84,7 @@ test_that("external command backend can submit and reap an artifact step", {
   writeLines(c(
     "#!/bin/sh",
     "sh \"$DSHPC_STEP_SCRIPT\" >/dev/null 2>&1",
+    paste(delegation_test_sign_command(home), '"$DSHPC_LOCAL_STEP_DIR"'),
     "echo ext-123"
   ), submit)
   writeLines(c(
@@ -81,17 +93,7 @@ test_that("external command backend can submit and reap an artifact step", {
   ), status)
   Sys.chmod(c(submit, status), "0755")
 
-  writeLines(c(
-    "name: shell_ok",
-    "plane: artifact",
-    "command: /bin/sh",
-    "args_template:",
-    "  - -c",
-    "  - mkdir -p {output_dir}; echo ok > {output_dir}/ok.txt",
-    "resources:",
-    "  memory_mb: 64",
-    "  cpu_slots: 1"
-  ), file.path(home, "runners", "shell_ok.yml"))
+  write_backend_fixture(home, "shell_ok", "ok.txt", "ok", list(memory_mb=64L,cpu_slots=1L))
 
   withr::local_options(list(
     dshpc.home = home,
@@ -100,7 +102,7 @@ test_that("external command backend can submit and reap an artifact step", {
     dshpc.external_status_cmd = status,
     dshpc.max_retries = 0
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -137,7 +139,8 @@ test_that("external command backend can submit and reap an artifact step", {
 
 test_that("external submit accepts only one bounded safe stdout id", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   submit <- file.path(home, "submit")
   step_dir <- file.path(home, "artifacts", "job_submit_contract", "step_001")
   dir.create(step_dir, recursive = TRUE)
@@ -174,7 +177,8 @@ test_that("external submit accepts only one bounded safe stdout id", {
 
 test_that("delegated submission scripts use the job settings snapshot", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   external <- file.path(home, "external-submit")
   sbatch <- file.path(home, "sbatch")
   writeLines(c("#!/bin/sh", "echo ext-123"), external)
@@ -199,9 +203,9 @@ test_that("delegated submission scripts use the job settings snapshot", {
       path
     },
     .package = "dsHPC")
-  withr::local_options(list(dshpc.container_network = "global-network"))
+  withr::local_options(list(dshpc.container_network = "host"))
   settings <- dsHPC:::.dshpc_settings()
-  settings$container_network <- "snapshot-network"
+  settings$container_network <- "none"
   settings$external_submit_cmd <- external
   settings$slurm_sbatch <- sbatch
 
@@ -211,12 +215,13 @@ test_that("delegated submission scripts use the job settings snapshot", {
   expect_identical(dsHPC:::.backend_submit_slurm(
     "job_snapshot", 1L, list(runner = NULL), step_dir, prepared, settings),
     "12345")
-  expect_identical(captured, rep("snapshot-network", 2L))
+  expect_identical(captured, rep("none", 2L))
 })
 
 test_that("external status and recovery validate their backend id contracts", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   status <- file.path(home, "status")
   cancel <- file.path(home, "cancel")
   called <- file.path(home, "called")
@@ -271,6 +276,7 @@ test_that("external status and recovery validate their backend id contracts", {
 
 test_that("kubernetes backend submits job manifest and reaps completion", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   backend_home <- file.path(tempdir(), paste0("dshpc_k8s_backend_view_",
     Sys.getpid()))
   if (!file.symlink(home, backend_home))
@@ -291,6 +297,10 @@ test_that("kubernetes backend submits job manifest and reaps completion", {
     DSHPC_FAKE_KUBECTL_DELETE = delete_file))
   writeLines(c(
     "#!/bin/sh",
+    paste0("DSHPC_FAKE_KUBECTL_ARGS=", shQuote(args_file)),
+    paste0("DSHPC_FAKE_KUBECTL_MANIFEST=", shQuote(manifest_file)),
+    paste0("DSHPC_FAKE_KUBECTL_STATUS=", shQuote(status_file)),
+    paste0("DSHPC_FAKE_KUBECTL_DELETE=", shQuote(delete_file)),
     "printf '%s\\n' \"$@\" >> \"$DSHPC_FAKE_KUBECTL_ARGS\"",
     "action=''",
     "for arg in \"$@\"; do",
@@ -323,14 +333,12 @@ test_that("kubernetes backend submits job manifest and reaps completion", {
   writeLines(c(
     "name: shell_k8s",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'false']",
+    "command: /usr/bin/false",
+    "args_template: []",
     "container:",
     "  image: rocker/r-base:4.4",
-    "  command: /bin/sh",
-    "  args_template:",
-    "    - -c",
-    "    - mkdir -p {output_dir}; echo ok > {output_dir}/ok.txt",
+    "  command: /bin/touch",
+    "  args_template: [\'{output_dir}/ok.txt\']",
     "resources:",
     "  memory_mb: 128",
     "  cpu_slots: 2"
@@ -343,6 +351,7 @@ test_that("kubernetes backend submits job manifest and reaps completion", {
     dshpc.kubernetes_context = "kind-dshpc",
     dshpc.kubernetes_namespace = "dshpc",
     dshpc.kubernetes_pvc = "dshpc-pvc",
+    dshpc.kubernetes_network_policy_enforced = TRUE,
     dshpc.kubernetes_mount_path = backend_home,
     dshpc.backend_path_mappings = c(stats::setNames(backend_home, home)),
     dshpc.max_retries = 0
@@ -376,9 +385,10 @@ test_that("kubernetes backend submits job manifest and reaps completion", {
   container <- pod$containers[[1]]
   expect_equal(container$image, "rocker/r-base:4.4")
   expect_equal(container$workingDir, file.path(backend_home, "artifacts",
-    "job_k8s", "step_001"))
+    "job_k8s", "step_001", "output"))
   expect_equal(pod$volumes[[1]]$persistentVolumeClaim$claimName, "dshpc-pvc")
-  expect_equal(container$volumeMounts[[1]]$mountPath, backend_home)
+  expect_equal(container$volumeMounts[[1]]$mountPath, file.path(backend_home, "artifacts", "job_k8s", "step_001", "input"))
+  expect_true(container$volumeMounts[[1]]$readOnly)
   expect_equal(container$resources$requests$cpu, "2")
   expect_equal(container$resources$requests$memory, "128Mi")
   expect_true(any(vapply(container$env, function(x) {
@@ -395,6 +405,7 @@ test_that("kubernetes backend submits job manifest and reaps completion", {
     showWarnings = FALSE)
   writeLines("ok", file.path(local_step, "output", "ok.txt"))
   writeLines("0", file.path(local_step, "exit_code"))
+  sign_test_result(home, "job_k8s", 1L)
   writeLines('{"status":{"conditions":[{"type":"Complete","status":"True"}],"succeeded":1}}',
     status_file)
 
@@ -415,8 +426,9 @@ test_that("kubernetes backend submits job manifest and reaps completion", {
 
 test_that("external status command failures do not create duplicate retries", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   status <- file.path(home, "status")
   writeLines(c("#!/bin/sh", "echo temporary scheduler outage >&2", "exit 2"),
@@ -443,8 +455,9 @@ test_that("external status command failures do not create duplicate retries", {
 
 test_that("backend step scripts write exit_code atomically", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   script <- file.path(home, "artifacts", "run_step.sh")
   prepared <- list(
@@ -467,6 +480,7 @@ test_that("backend step scripts write exit_code atomically", {
 test_that("backend runner scripts clear the submitting environment", {
   skip_on_os("windows")
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   withr::local_options(list(dshpc.home = home))
   env_name <- "DSHPC_BACKEND_PARENT_SECRET"
   old_env <- Sys.getenv(env_name, unset = NA_character_)
@@ -492,8 +506,7 @@ test_that("backend runner scripts clear the submitting environment", {
   expect_false(any(grepl("backend-secret-marker", output, fixed = TRUE)))
   expect_false(any(grepl("DSHPC_BACKEND_PARENT_SECRET", output,
     fixed = TRUE)))
-  expect_true(any(grepl(paste0("HOME=", prepared$env_vars[["HOME"]]), output,
-    fixed = TRUE)))
+  expect_length(output, 0L)
 })
 
 test_that("backend path mappings support alternate host/container views", {
@@ -514,6 +527,7 @@ test_that("backend path mappings support alternate host/container views", {
 
 test_that("external backend can execute through a mapped backend path", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   backend_home <- file.path(tempdir(), paste0("dshpc_backend_view_", Sys.getpid()))
   if (!file.symlink(home, backend_home))
     skip("filesystem does not support symlinks for backend path mapping test")
@@ -528,22 +542,13 @@ test_that("external backend can execute through a mapped backend path", {
     "printf '%s\\n' \"$DSHPC_STEP_SCRIPT\" > \"$DSHPC_LOCAL_STEP_DIR/submit_script.txt\"",
     "printf '%s\\n' \"$DSHPC_LOCAL_STEP_SCRIPT\" > \"$DSHPC_LOCAL_STEP_DIR/local_script.txt\"",
     "sh \"$DSHPC_STEP_SCRIPT\" >/dev/null 2>&1",
+    paste(delegation_test_sign_command(home), '"$DSHPC_LOCAL_STEP_DIR"'),
     "echo ext-map-123"
   ), submit)
   writeLines(c("#!/bin/sh", "echo SUCCEEDED 0"), status)
   Sys.chmod(c(submit, status), "0755")
 
-  writeLines(c(
-    "name: shell_map",
-    "plane: artifact",
-    "command: /bin/sh",
-    "args_template:",
-    "  - -c",
-    "  - mkdir -p {output_dir}; echo mapped > {output_dir}/mapped.txt",
-    "resources:",
-    "  memory_mb: 64",
-    "  cpu_slots: 1"
-  ), file.path(home, "runners", "shell_map.yml"))
+  write_backend_fixture(home, "shell_map", "mapped.txt", "mapped", list(memory_mb=64L,cpu_slots=1L))
 
   withr::local_options(list(
     dshpc.home = home,
@@ -578,6 +583,13 @@ test_that("external backend can execute through a mapped backend path", {
 
 test_that("container runners use container command and backend paths", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
+  bin <- file.path(home, "bin")
+  dir.create(bin)
+  writeLines(c("#!/bin/sh", "exit 0"), file.path(bin, "docker"))
+  Sys.chmod(file.path(bin, "docker"), "0700")
+  withr::local_envvar(PATH = paste(bin, Sys.getenv("PATH"), sep=.Platform$path.sep))
+  withr::local_options(dshpc.container_run_as_current_user = FALSE)
   writeLines(c(
     "name: containerized",
     "plane: artifact",
@@ -587,10 +599,8 @@ test_that("container runners use container command and backend paths", {
     "  image: alpine:latest",
     "  runtime: docker",
     "  pull: never",
-    "  command: /bin/sh",
-    "  args_template:",
-    "    - -c",
-    "    - mkdir -p {output_dir}; echo from_container > {output_dir}/container.txt",
+    "  command: /bin/touch",
+    "  args_template: [\'{output_dir}/container.txt\']",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1"
@@ -601,7 +611,7 @@ test_that("container runners use container command and backend paths", {
     dshpc.container_runtime = "docker",
     dshpc.backend_path_mappings = c(stats::setNames("/hpc/dshpc", home))
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -635,6 +645,7 @@ test_that("external docker container runner can execute without backend deps", {
   if (!has_alpine) skip("alpine:latest image is not available locally")
 
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   submit <- file.path(bin, "submit")
@@ -642,6 +653,7 @@ test_that("external docker container runner can execute without backend deps", {
   writeLines(c(
     "#!/bin/sh",
     "sh \"$DSHPC_STEP_SCRIPT\" >/dev/null 2>&1 || exit $?",
+    paste(delegation_test_sign_command(home), '"$DSHPC_LOCAL_STEP_DIR"'),
     "echo ext-container-123"
   ), submit)
   writeLines(c("#!/bin/sh", "echo SUCCEEDED 0"), status)
@@ -656,10 +668,8 @@ test_that("external docker container runner can execute without backend deps", {
     "  image: alpine:latest",
     "  runtime: docker",
     "  pull: never",
-    "  command: /bin/sh",
-    "  args_template:",
-    "    - -c",
-    "    - mkdir -p {output_dir}; echo container_ok > {output_dir}/container.txt",
+    "  command: /bin/touch",
+    "  args_template: [\'{output_dir}/container.txt\']",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1"
@@ -674,7 +684,7 @@ test_that("external docker container runner can execute without backend deps", {
     dshpc.container_pull = "never",
     dshpc.max_retries = 0
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -690,11 +700,12 @@ test_that("external docker container runner can execute without backend deps", {
   expect_equal(job$state, "FINISHED")
   out <- file.path(home, "artifacts", "job_container_external",
     "step_001", "output", "container.txt")
-  expect_equal(readLines(out, warn = FALSE), "container_ok")
+  expect_true(file.exists(out))
 })
 
 test_that("slurm backend submits with runner resources and reaps completion", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   backend_home <- file.path(tempdir(), paste0("dshpc_slurm_backend_view_", Sys.getpid()))
   if (!file.symlink(home, backend_home))
     skip("filesystem does not support symlinks for slurm path mapping test")
@@ -708,26 +719,17 @@ test_that("slurm backend submits with runner resources and reaps completion", {
   withr::local_envvar(c(DSHPC_FAKE_SLURM_ARGS = args_file))
   writeLines(c(
     "#!/bin/sh",
-    "printf '%s\\n' \"$@\" > \"$DSHPC_FAKE_SLURM_ARGS\"",
+    paste("printf '%s\\n' \"$@\" >", shQuote(args_file)),
     "for last do :; done",
     "sh \"$last\" >/dev/null 2>&1",
+    paste(delegation_test_sign_command(home), '"$(dirname "$last")"'),
     "echo 12345"
   ), sbatch)
   writeLines(c("#!/bin/sh", "exit 0"), squeue)
   writeLines(c("#!/bin/sh", "echo COMPLETED\\|0:0"), sacct)
   Sys.chmod(c(sbatch, squeue, sacct), "0755")
 
-  writeLines(c(
-    "name: shell_slurm",
-    "plane: artifact",
-    "command: /bin/sh",
-    "args_template:",
-    "  - -c",
-    "  - mkdir -p {output_dir}; echo ok > {output_dir}/ok.txt",
-    "resources:",
-    "  memory_mb: 4096",
-    "  cpu_slots: 2"
-  ), file.path(home, "runners", "shell_slurm.yml"))
+  write_backend_fixture(home, "shell_slurm", "ok.txt", "ok", list(memory_mb=4096L,cpu_slots=2L))
 
   withr::local_options(list(
     dshpc.home = home,
@@ -741,7 +743,7 @@ test_that("slurm backend submits with runner resources and reaps completion", {
     dshpc.backend_path_mappings = c(stats::setNames(backend_home, home)),
     dshpc.max_retries = 0
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -770,7 +772,8 @@ test_that("slurm backend submits with runner resources and reaps completion", {
 
 test_that("slurm status falls back to local exit_code file when sacct is missing", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   squeue_empty <- file.path(bin, "squeue_empty")
@@ -817,6 +820,7 @@ test_that("slurm status falls back to local exit_code file when sacct is missing
 
 test_that("optional backend GPUs are requested independently of Rock GPUs", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   sbatch <- file.path(bin, "sbatch")
@@ -824,15 +828,15 @@ test_that("optional backend GPUs are requested independently of Rock GPUs", {
   withr::local_envvar(c(DSHPC_FAKE_SLURM_ARGS = args_file))
   writeLines(c(
     "#!/bin/sh",
-    "printf '%s\\n' \"$@\" > \"$DSHPC_FAKE_SLURM_ARGS\"",
+    paste("printf '%s\\n' \"$@\" >", shQuote(args_file)),
     "echo 54321"
   ), sbatch)
   Sys.chmod(sbatch, "0755")
   writeLines(c(
     "name: gpu_optional",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'true']",
+    "command: /usr/bin/true",
+    "args_template: []",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1",
@@ -850,7 +854,7 @@ test_that("optional backend GPUs are requested independently of Rock GPUs", {
     dshpc.backend_gpu_count = 1,
     dshpc.backend_request_optional_gpus = "auto"
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -867,6 +871,7 @@ test_that("optional backend GPUs are requested independently of Rock GPUs", {
 
 test_that("slurm capabilities auto-detect backend GPUs for optional requests", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   sbatch <- file.path(bin, "sbatch")
@@ -875,7 +880,7 @@ test_that("slurm capabilities auto-detect backend GPUs for optional requests", {
   withr::local_envvar(c(DSHPC_FAKE_SLURM_ARGS = args_file))
   writeLines(c(
     "#!/bin/sh",
-    "printf '%s\\n' \"$@\" > \"$DSHPC_FAKE_SLURM_ARGS\"",
+    paste("printf '%s\\n' \"$@\" >", shQuote(args_file)),
     "echo 98765"
   ), sbatch)
   writeLines(c("#!/bin/sh", "echo gpu:a100:4"), sinfo)
@@ -883,8 +888,8 @@ test_that("slurm capabilities auto-detect backend GPUs for optional requests", {
   writeLines(c(
     "name: gpu_optional_auto",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'true']",
+    "command: /usr/bin/true",
+    "args_template: []",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1",
@@ -904,7 +909,7 @@ test_that("slurm capabilities auto-detect backend GPUs for optional requests", {
     dshpc.backend_request_optional_gpus = "auto",
     dshpc.backend_capabilities_ttl_secs = 0
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -922,6 +927,7 @@ test_that("slurm capabilities auto-detect backend GPUs for optional requests", {
 
 test_that("external capabilities command drives optional GPU requests", {
   home <- setup_test_home()
+  setup_signed_test_policy(home)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   submit <- file.path(bin, "submit")
@@ -932,22 +938,14 @@ test_that("external capabilities command drives optional GPU requests", {
     "printf '%s\\n' \"$DSHPC_GPUS_REQUESTED\" > \"$DSHPC_LOCAL_STEP_DIR/gpus_requested.txt\"",
     "printf '%s\\n' \"$DSHPC_BACKEND_GPU_SOURCE\" > \"$DSHPC_LOCAL_STEP_DIR/gpu_source.txt\"",
     "sh \"$DSHPC_STEP_SCRIPT\" >/dev/null 2>&1",
+    paste(delegation_test_sign_command(home), '"$DSHPC_LOCAL_STEP_DIR"'),
     "echo ext-gpu-auto"
   ), submit)
   writeLines(c("#!/bin/sh", "echo SUCCEEDED 0"), status)
   writeLines(c("#!/bin/sh", "printf '{\"gpus\":2}\\n'"), capabilities)
   Sys.chmod(c(submit, status, capabilities), "0755")
 
-  writeLines(c(
-    "name: external_gpu_optional",
-    "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'mkdir -p {output_dir}; echo ok > {output_dir}/ok.txt']",
-    "resources:",
-    "  memory_mb: 64",
-    "  cpu_slots: 1",
-    "  optional_gpus: 1"
-  ), file.path(home, "runners", "external_gpu_optional.yml"))
+  write_backend_fixture(home, "external_gpu_optional", "ok.txt", "ok", list(memory_mb=64L,cpu_slots=1L,optional_gpus=1L))
 
   withr::local_options(list(
     dshpc.home = home,
@@ -961,7 +959,7 @@ test_that("external capabilities command drives optional GPU requests", {
     dshpc.backend_request_optional_gpus = "auto",
     dshpc.max_retries = 0
   ))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -980,7 +978,8 @@ test_that("external capabilities command drives optional GPU requests", {
 
 test_that("slurm parses only parsable stdout and derives a default time limit", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   sbatch <- file.path(bin, "sbatch")
@@ -988,7 +987,7 @@ test_that("slurm parses only parsable stdout and derives a default time limit", 
   withr::local_envvar(c(DSHPC_TEST_SBATCH_ARGS = args_file))
   writeLines(c(
     "#!/bin/sh",
-    "printf '%s\\n' \"$@\" > \"$DSHPC_TEST_SBATCH_ARGS\"",
+    paste("printf '%s\\n' \"$@\" >", shQuote(args_file)),
     "echo 'sbatch: warning: fallback account' >&2",
     "echo '12345;cluster-a'"
   ), sbatch)
@@ -996,8 +995,8 @@ test_that("slurm parses only parsable stdout and derives a default time limit", 
   writeLines(c(
     "name: slurm_parse",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'true']",
+    "command: /usr/bin/true",
+    "args_template: []",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1"
@@ -1036,7 +1035,8 @@ test_that("slurm parses only parsable stdout and derives a default time limit", 
 
 test_that("artifact retries discard stale backend state and output", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   sbatch <- file.path(bin, "sbatch")
@@ -1047,8 +1047,8 @@ test_that("artifact retries discard stale backend state and output", {
   writeLines(c(
     "name: retry_clean",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'true']",
+    "command: /usr/bin/true",
+    "args_template: []",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1"
@@ -1101,7 +1101,8 @@ test_that("artifact retries discard stale backend state and output", {
 
 test_that("retry cleanup failure leaves durable attempt state retryable", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   outside <- tempfile("dshpc_retry_outside_")
   dir.create(outside)
   on.exit(unlink(outside, recursive = TRUE), add = TRUE)
@@ -1134,7 +1135,8 @@ test_that("retry cleanup failure leaves durable attempt state retryable", {
 
 test_that("running timeout waits for accepted external cancellation", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   submit <- file.path(bin, "submit")
@@ -1150,6 +1152,8 @@ test_that("running timeout waits for accepted external cancellation", {
   writeLines(c("#!/bin/sh", "echo RUNNING"), status)
   writeLines(c(
     "#!/bin/sh",
+    paste0("DSHPC_TEST_CANCEL_MODE=", shQuote(cancel_mode)),
+    paste0("DSHPC_TEST_CANCEL_CALLED=", shQuote(cancel_called)),
     "if [ \"$(cat \"$DSHPC_TEST_CANCEL_MODE\")\" = fail ]; then exit 42; fi",
     "echo \"$DSHPC_EXTERNAL_ID\" >> \"$DSHPC_TEST_CANCEL_CALLED\"",
     "exit 0"
@@ -1158,8 +1162,8 @@ test_that("running timeout waits for accepted external cancellation", {
   writeLines(c(
     "name: timeout_runner",
     "plane: artifact",
-    "command: /bin/sh",
-    "args_template: ['-c', 'true']",
+    "command: /usr/bin/true",
+    "args_template: []",
     "resources:",
     "  memory_mb: 64",
     "  cpu_slots: 1"
@@ -1220,7 +1224,8 @@ test_that("running timeout waits for accepted external cancellation", {
 
 test_that("admin cancellation does not confirm a rejected backend request", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  setup_signed_test_policy(home)
+  on.exit(cleanup_test_home(home), add = TRUE)
   bin <- file.path(home, "bin")
   dir.create(bin, showWarnings = FALSE)
   scancel <- file.path(bin, "scancel")
@@ -1271,6 +1276,8 @@ test_that("admin cancellation does not confirm a rejected backend request", {
 
 options(
   dshpc.home = NULL,
+  dshpc.delegation_policy_file = NULL,
+  dshpc.delegation_python = NULL,
   dshpc.executor_backend = NULL,
   dshpc.slurm_sbatch = NULL,
   dshpc.slurm_squeue = NULL,

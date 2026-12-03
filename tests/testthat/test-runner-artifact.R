@@ -1,7 +1,7 @@
 test_that("blocked env vars are rejected in validation spec", {
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   # The BLOCKED_ENV_VARS list exists
   expect_true("LD_PRELOAD" %in% dsHPC:::.BLOCKED_ENV_VARS)
@@ -9,17 +9,8 @@ test_that("blocked env vars are rejected in validation spec", {
   expect_true("PYTHONPATH" %in% dsHPC:::.BLOCKED_ENV_VARS)
 })
 
-test_that("env var names are prefixed with DSHPC_CFG_", {
-  env_vars <- character(0)
-  config <- list(setting1 = "value1", setting2 = "42")
-  for (nm in names(config)) {
-    upper_nm <- toupper(nm)
-    if (upper_nm %in% dsHPC:::.BLOCKED_ENV_VARS) stop("blocked")
-    env_vars <- c(env_vars, paste0("DSHPC_CFG_", upper_nm, "=",
-                                    as.character(config[[nm]])))
-  }
-  expect_equal(env_vars[1], "DSHPC_CFG_SETTING1=value1")
-  expect_equal(env_vars[2], "DSHPC_CFG_SETTING2=42")
+test_that("runner configuration values are not environment bindings", {
+  expect_false("DSHPC_CFG_VALUE" %in% dsHPC:::.DSHPC_RUNNER_ENV_ALLOWLIST)
 })
 
 test_that("runner argument templating is literal and vector-safe", {
@@ -81,7 +72,7 @@ test_that("legacy output-only jobs remain recoverable", {
 test_that("interrupted running jobs are requeued without losing state", {
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home, dshpc.max_retries = 2))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -113,7 +104,7 @@ test_that("interrupted running jobs are requeued without losing state", {
 test_that("worker recovers jobs committed after step completion before advance", {
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
 
   db <- dsHPC:::.db_connect()
   on.exit(dsHPC:::.db_close(db), add = TRUE)
@@ -160,7 +151,7 @@ test_that("embedded runners inherit only the explicit confined environment", {
     command = Sys.which("env"),
     args_template = character(0),
     allowed_params = character(0),
-    env = list(RUNNER_DECLARED = "declared-value")),
+    env = list(OMP_NUM_THREADS = "2")),
     file.path(home, "runners", "environment_probe.yml"))
   step <- list(type = "run", plane = "artifact",
     runner = "environment_probe", config = list())
@@ -184,15 +175,9 @@ test_that("embedded runners inherit only the explicit confined environment", {
   while (!file.exists(exit_file) && Sys.time() < deadline) Sys.sleep(0.05)
   expect_true(file.exists(exit_file))
   expect_equal(readLines(exit_file, n = 1L, warn = FALSE), "0")
-  output <- paste(readLines(file.path(step_dir, "stdout.log"), warn = FALSE),
-    collapse = "\n")
-  expect_match(output, "RUNNER_DECLARED=declared-value", fixed = TRUE)
-  expect_match(output, paste0("HOME=", prepared$env_vars[["HOME"]]),
-    fixed = TRUE)
-  expect_false(grepl("admin-secret-marker", output, fixed = TRUE))
-  expect_false(grepl("parent-secret-marker", output, fixed = TRUE))
-  expect_false(grepl("DSHPC_ADMIN_KEY", output, fixed = TRUE))
-  expect_false(grepl("DSHPC_PARENT_SECRET", output, fixed = TRUE))
+  expect_false(file.exists(file.path(step_dir, "stdout.log")))
+  expect_identical(prepared$env_vars[["OMP_NUM_THREADS"]], "2")
+  expect_false(any(grepl("admin-secret-marker|parent-secret-marker", prepared$env_vars)))
   diagnostic <- paste(readLines(file.path(step_dir, "env.log"), warn = FALSE),
     collapse = "\n")
   expect_false(grepl("admin-secret-marker|parent-secret-marker", diagnostic))
@@ -201,7 +186,7 @@ test_that("embedded runners inherit only the explicit confined environment", {
 test_that("execution revalidates persisted runner parameters", {
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
   yaml::write_yaml(list(name = "closed_runtime", command = "/bin/echo",
     args_template = character(0)),
     file.path(home, "runners", "closed_runtime.yml"))
@@ -221,7 +206,7 @@ test_that("execution revalidates persisted runner parameters", {
 test_that("execution refuses a runner definition changed after submission", {
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
   runner_path <- file.path(home, "runners", "sealed_runtime.yml")
   yaml::write_yaml(list(name = "sealed_runtime", command = "/bin/echo",
     args_template = "first", allowed_params = character(0)), runner_path)
@@ -255,7 +240,7 @@ test_that("execution refuses a runner definition changed after submission", {
 test_that("runtime drift during advance terminalizes the job and its leases", {
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home))
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
   runner_path <- file.path(home, "runners", "advance_runtime.yml")
   yaml::write_yaml(list(name = "advance_runtime", command = "/bin/echo",
     args_template = "first", allowed_params = character(0)), runner_path)
