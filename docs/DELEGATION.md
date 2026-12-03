@@ -32,6 +32,8 @@ writable. Keep supervisor private keys outside compute mounts, scripts, runner
 configuration, argv values and environment variables. A key *filename* is accepted
 only by the administrator's supervisor CLI, never sent to the computation.
 The supervisor must independently pin the controller public key.
+Choose `lifetime_seconds` to cover the bounded runtime and result-transfer budget;
+an expired result is rejected even if the scheduler reports successful completion.
 
 Before scheduling, dsHPC signs `delegation-request.json`. The context binds the
 job, step, monotonic attempt, random attempt ID/nonce, runtime/input/parameter/

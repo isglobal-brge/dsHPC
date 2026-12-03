@@ -1,3 +1,5 @@
 ^DISCLOSURE_CONTROL[.]md$
 ^DESIGN_CONCURRENT_DAG[.]md$
 ^[.]validation
+^[.]git$
+^[.]gitignore$

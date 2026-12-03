@@ -1,10 +1,12 @@
 # Module: Worker Daemon
 # External process. NOT started from .onAttach().
-# Started by admin via: Rscript inst/worker/main.R /srv/dshpc
+# Started by admin via: Rscript inst/worker/main.R /etc/dshpc/worker.yml
 # Or by helper: dsHPC:::.dshpc_worker_start()
 # Supervised by systemd, Docker restart policy, or cron.
 
 #' Start the worker daemon (admin/setup helper, NOT auto-start)
+#' @param explicit Whether an administrator explicitly requested startup. When
+#'   FALSE, startup also requires the autostart policy to permit it.
 #' @keywords internal
 .dshpc_worker_start <- function(explicit = TRUE) {
   if (!isTRUE(explicit) && !.dshpc_should_autostart_worker()) return(invisible(FALSE))

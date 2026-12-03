@@ -4,7 +4,11 @@
 \alias{.dshpc_worker_start}
 \title{Start the worker daemon (admin/setup helper, NOT auto-start)}
 \usage{
-.dshpc_worker_start()
+.dshpc_worker_start(explicit = TRUE)
+}
+\arguments{
+\item{explicit}{Whether an administrator explicitly requested startup. When
+FALSE, startup also requires the autostart policy to permit it.}
 }
 \description{
 Start the worker daemon (admin/setup helper, NOT auto-start)
