@@ -97,6 +97,7 @@
     for (i in rev(seq_len(registration_frame - 1L))) {
       caller <- tryCatch(sys.function(i), error = function(e) NULL)
       if (is.null(caller) || !isNamespace(environment(caller))) next
+      if (exists("ds_submit", mode = "function") && identical(caller, ds_submit)) next
       package <- getNamespaceName(environment(caller))
       if (identical(package, "dsHPC") ||
           (startsWith(package, "ds") &&

@@ -138,20 +138,23 @@ test_that("private multi-step DAG survives worker and database restarts", {
     dshpc.gpu_count = 0L
   ))
 
+  seed_script <- file.path(home, "seed.R")
+  consume_script <- file.path(home, "consume.R")
+  writeLines("writeLines('durable-seed', file.path(commandArgs(TRUE)[1], 'value.txt'))",
+    seed_script)
+  writeLines(c("args <- commandArgs(TRUE)",
+    "writeLines(toupper(readLines(file.path(args[1], 'value.txt'))), file.path(args[2], 'copied.txt'))"),
+    consume_script)
   trusted_hpc_call(register_dshpc_runner, list(
     name = "persist_seed",
-    command = "/bin/sh",
-    args_template = c("-c",
-      "printf '%s\\n' durable-seed > {output_dir}/value.txt"),
+    command = file.path(R.home("bin"), "Rscript"),
+    args_template = c(seed_script, "{output_dir}"),
     allowed_params = character(0),
     resources = list(memory_mb = 32L, cpu_slots = 1L)))
   trusted_hpc_call(register_dshpc_runner, list(
     name = "persist_consume",
-    command = "/bin/sh",
-    args_template = c("-c", paste(
-      "test -f {input_dir}/value.txt &&",
-      "tr '[:lower:]' '[:upper:]' < {input_dir}/value.txt >",
-      "{output_dir}/copied.txt")),
+    command = file.path(R.home("bin"), "Rscript"),
+    args_template = c(consume_script, "{input_dir}", "{output_dir}"),
     allowed_params = character(0),
     resources = list(memory_mb = 32L, cpu_slots = 1L)))
 
@@ -331,9 +334,10 @@ test_that("clone recovery requires the current conservative reuse contract", {
   invalid_provider$.dshpc_provider <- "invalid-provider"
   invalid_provider$.dshpc_runtime_identity <- dsHPC:::.dshpc_runtime_identity(
     invalid_provider, "invalid-provider")
-  effectful <- sealed_spec(7L, strrep("f", 64L),
-    step = list(type = "assign_expr", plane = "session",
-      expr = "1 + 1", symbol = "assigned_value"))
+  effectful <- sealed_spec(7L, strrep("f", 64L))
+  # Simulate a persisted pre-0.5 placeholder; new submission rejects it.
+  effectful$steps[[1L]] <- list(type = "assign_expr", plane = "session",
+    expr = "1 + 1", symbol = "assigned_value")
   valid_target <- sealed_spec(8L, paste0(strrep("a", 63L), "b"))
   invalid_source <- valid_target
   invalid_source$.dshpc_runtime_identity <- strrep("0", 64L)

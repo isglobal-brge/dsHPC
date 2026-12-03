@@ -175,7 +175,7 @@ test_that("a failed implicit execution is resubmitted under a new root", {
   withr::local_options(list(dshpc.home = home,
     dshpc.queue_visibility = "shared"))
 
-  spec <- shared_test_spec(type = "not_a_session_runner")
+  spec <- shared_test_spec(type = "resolve_dataset")
   first <- trusted_hpc_call(hpcSubmitInternal, spec)
   expect_equal(first$state, "FAILED")
   second <- trusted_hpc_call(hpcSubmitInternal, spec)
@@ -198,7 +198,7 @@ test_that("a failed implicit job never publishes a partial reusable output", {
   spec$steps <- list(
     list(type = "emit", plane = "session", output_name = "partial",
       value = 1:5),
-    list(type = "not_a_session_runner", plane = "session"))
+    list(type = "resolve_dataset", plane = "session"))
   failed <- trusted_hpc_call(hpcSubmitInternal, spec)
   tracking_id <- failed$tracking_id
   expect_identical(failed$state, "FAILED")
@@ -217,7 +217,7 @@ test_that("an explicit primary is idempotent and can retry after failure", {
     dshpc.queue_visibility = "shared"))
 
   root <- trusted_hpc_call(hpcTrackingCreateInternal, "direct-analysis")
-  failed_spec <- shared_test_spec(type = "not_a_session_runner")
+  failed_spec <- shared_test_spec(type = "resolve_dataset")
   first <- trusted_hpc_call(hpcSubmitInternal, failed_spec,
     tracking_id = root$tracking_id, tracking_role = "primary")
   expect_equal(first$state, "FAILED")
@@ -262,7 +262,7 @@ test_that("explicit primary submissions require an immutable identity", {
   dsHPC:::.db_close(db)
 })
 
-test_that("explicit session effects are reconstructed instead of reused", {
+test_that("unsupported explicit session effects are rejected before creating jobs", {
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home,
@@ -272,13 +272,12 @@ test_that("explicit session effects are reconstructed instead of reused", {
   spec$steps[[1L]] <- list(type = "assign_expr", plane = "session",
     expr = "1 + 1", symbol = "assigned_value")
 
-  first <- trusted_hpc_call(hpcSubmitInternal, spec,
-    tracking_id = root$tracking_id, tracking_role = "primary")
-  second <- trusted_hpc_call(hpcSubmitInternal, spec,
-    tracking_id = root$tracking_id, tracking_role = "primary")
-  expect_false(identical(first$job_id, second$job_id))
-  expect_false(isTRUE(second$reused))
-  expect_match(second$.dshpc_capability, "^cap_")
+  expect_error(trusted_hpc_call(hpcSubmitInternal, spec,
+    tracking_id = root$tracking_id, tracking_role = "primary"),
+    "Unsupported session step")
+  db <- dsHPC:::.db_connect()
+  on.exit(dsHPC:::.db_close(db), add = TRUE)
+  expect_equal(DBI::dbGetQuery(db, "SELECT COUNT(*) AS n FROM jobs")$n, 0)
 })
 
 test_that("implicit reuse cannot attach to an explicit workflow primary", {
@@ -346,7 +345,7 @@ test_that("cache opt-out prevents whole-job reuse", {
   expect_false(identical(second$tracking_id, first$tracking_id))
 })
 
-test_that("session operations with caller-visible effects are not reused", {
+test_that("unsupported session operations never create reusable jobs", {
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home,
@@ -355,11 +354,10 @@ test_that("session operations with caller-visible effects are not reused", {
   spec$steps[[1L]] <- list(type = "assign_expr", plane = "session",
     expr = "1 + 1", symbol = "assigned_value")
 
-  first <- trusted_hpc_call(hpcSubmitInternal, spec)
-  second <- trusted_hpc_call(hpcSubmitInternal, spec)
-
-  expect_false(identical(second$job_id, first$job_id))
-  expect_false(identical(second$tracking_id, first$tracking_id))
+  expect_error(trusted_hpc_call(hpcSubmitInternal, spec), "Unsupported session step")
+  db <- dsHPC:::.db_connect()
+  on.exit(dsHPC:::.db_close(db), add = TRUE)
+  expect_equal(DBI::dbGetQuery(db, "SELECT COUNT(*) AS n FROM jobs")$n, 0)
 })
 
 test_that("an explicit workflow cannot claim success without knowledge", {
@@ -473,7 +471,7 @@ test_that("a successful finalizing retry supersedes an earlier failed primary", 
 
   root <- trusted_hpc_call(hpcTrackingCreateInternal, "retry-finalize")
   failed <- trusted_hpc_call(hpcSubmitInternal,
-    shared_test_spec(type = "not_a_session_runner"),
+    shared_test_spec(type = "resolve_dataset"),
     tracking_id = root$tracking_id, tracking_role = "primary")
   expect_identical(failed$state, "FAILED")
 
@@ -791,7 +789,7 @@ test_that("GC removes unpublished children but keeps referenced knowledge", {
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home,
-    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0))
+    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0.001))
 
   root <- trusted_hpc_call(hpcTrackingCreateInternal, "gc-collection")
   db <- dsHPC:::.db_connect()
@@ -843,10 +841,10 @@ test_that("GC removes failed implicit execution but retains terminal tracking", 
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home,
-    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0))
+    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0.001))
 
   failed <- trusted_hpc_call(hpcSubmitInternal,
-    shared_test_spec(type = "not_a_session_runner"))
+    shared_test_spec(type = "resolve_dataset"))
   tracking_id <- failed$tracking_id
   db <- dsHPC:::.db_connect()
   dsHPC:::.store_update_job(db, failed$job_id,
@@ -868,14 +866,13 @@ test_that("GC does not retain a successful implicit job without knowledge", {
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home,
-    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0))
+    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0.001))
   spec <- shared_test_spec()
-  spec$steps[[1L]] <- list(type = "assign_expr", plane = "session",
-    expr = "1 + 1", symbol = "assigned_value")
-
   completed <- trusted_hpc_call(hpcSubmitInternal, spec)
   tracking_id <- completed$tracking_id
   db <- dsHPC:::.db_connect()
+  DBI::dbExecute(db, "DELETE FROM outputs WHERE job_id = ?",
+    params = list(completed$job_id))
   dsHPC:::.store_update_job(db, completed$job_id,
     finished_at = "2000-01-01T00:00:00.000Z")
   dsHPC:::.worker_gc(db)
@@ -893,11 +890,11 @@ test_that("GC seals an expired incomplete primary before removing it", {
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home,
-    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0))
+    dshpc.queue_visibility = "shared", dshpc.job_expiry_hours = 0.001))
 
   root <- trusted_hpc_call(hpcTrackingCreateInternal, "expired-primary")
   failed <- trusted_hpc_call(hpcSubmitInternal,
-    shared_test_spec(type = "not_a_session_runner"),
+    shared_test_spec(type = "resolve_dataset"),
     tracking_id = root$tracking_id, tracking_role = "primary")
   db <- dsHPC:::.db_connect()
   dsHPC:::.store_update_job(db, failed$job_id,

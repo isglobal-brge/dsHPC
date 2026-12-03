@@ -849,6 +849,7 @@ hpcTrackingOutputsDS <- function(tracking_id) {
         stop("Shared result failed disclosure validation.", call. = FALSE)
       }
       output <- list(name = row$public_name, kind = row$public_kind)
+      .dshpc_verify_output(as.list(row), row$source_job_id)
       path <- .dshpc_validate_job_artifact_path(row$path_or_ref,
         row$source_job_id, check_tree = TRUE)
       if (grepl("\\.rds$", path, ignore.case = TRUE)) {

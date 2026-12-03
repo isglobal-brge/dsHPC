@@ -211,3 +211,32 @@ versus scoped is therefore an operator policy for the whole dsHPC node.
 - Per-owner quotas are advisory unless a domain/platform supplies a stable
   authorized owner. Global queue/resource quotas remain enforceable without a
   per-user identity.
+
+## 0.5.0 trust domains and composition
+
+Shared roots and output references are scoped to one administrator-approved
+store/trust domain, not to an independently authenticated analyst identity.
+`owner_id` is an accounting scope supplied by trusted server code; it is not an
+authentication mechanism. Separate incompatible studies into separate stores
+and operating-system identities and audit the effective DataSHIELD allowlists.
+
+An opaque server reference authorizes no subsequent scientific use by itself.
+Consumers must reauthorize the current resource, cohort and participant unit.
+Repeated scans must not be treated as independent participants merely because
+they are separate artifact rows. Minimum-count suppression and bucketing are
+not differential privacy and do not establish protection against arbitrary
+adaptive or longitudinal query composition. The domain package/site must state
+and enforce those assumptions before exposing aggregates.
+
+The analyst boundary remains: private execution artifacts, verified data-node
+registration, domain validation/publication, opaque assigned reference, then a
+domain-authorized operation and disclosure-controlled aggregate. SDK builders
+and submission are server-package APIs, not generic DataSHIELD methods. Raw
+images, per-person rows, filenames, signed manifests, content hashes, secrets,
+logs and backend details are not returned by the observer API.
+
+Trusted remote execution extends the approved processing boundary. Confidential
+execution transfers ciphertext and releases per-job keys only through an
+explicit attestation policy; simulated evidence establishes no confidentiality
+and is refused in production. Neither encryption nor real attestation makes
+individual-level outputs safe for analysts or overrides a site's transfer policy.

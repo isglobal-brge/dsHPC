@@ -117,12 +117,15 @@
 #' Prepare an immutable, confined clone plan for a completed global job
 #' @noRd
 .prepare_deduplicated_job_clone <- function(db, source_job_id) {
+  if (!.dshpc_verify_job_outputs(db, source_job_id)) {
+    stop("Reusable output integrity check failed.", call. = FALSE)
+  }
   source_root <- .dshpc_validate_job_artifact_path(
     file.path(.dshpc_home(), "artifacts", source_job_id), source_job_id,
     check_tree = TRUE)
   outputs <- DBI::dbGetQuery(db,
     "SELECT step_index, name, kind, path_or_ref, size_bytes, safe_for_client,
-            reuse_class
+            reuse_class, content_sha256
      FROM outputs WHERE job_id = ? ORDER BY id",
     params = list(source_job_id))
   steps <- DBI::dbGetQuery(db,
@@ -174,6 +177,8 @@
       o <- plan$outputs[i, ]
       target_path <- if (!nzchar(plan$output_rel[i])) target_root else
         file.path(target_root, plan$output_rel[i])
+      .dshpc_verify_output(list(path_or_ref = target_path,
+        content_sha256 = o$content_sha256), target_job_id)
       .db_register_output(db, target_job_id,
         as.integer(o$step_index), o$name, o$kind, target_path,
         size_bytes = if (file.exists(target_path)) file.info(target_path)$size
@@ -476,7 +481,9 @@ hpcSubmitDS <- function(spec_encoded) {
       error = function(e) NA_character_)
   }, character(1)), packages)
 
-  list(version = 2L, runtime_revision = .dshpc_runtime_revision(spec),
+  list(version = 3L, runtime_revision = .dshpc_runtime_revision(spec),
+    operator_config_identity = .dshpc_config_identity(),
+    delegation_policy_identity = .dshpc_delegation_policy_identity(),
     runner_definitions = runner_definitions,
     package_versions = package_versions,
     execution_unit = .canonicalise_spec(spec$.dshpc_unit %||% NULL))
@@ -625,6 +632,11 @@ hpcSubmitInternal <- function(spec_encoded, session_env = NULL,
     stop("Job specification contains a reserved field.", call. = FALSE)
   }
   spec <- .validate_job_spec(spec)
+  if (any(vapply(spec$steps, function(s) identical(s$plane, "artifact"),
+      logical(1)))) {
+    .dshpc_assert_worker_config()
+    .dshpc_check_disk_budget()
+  }
   if (isTRUE(tracking_was_explicit) && identical(tracking_role, "primary") &&
       is.null(spec$reuse_fingerprint)) {
     stop("Tracked primary submissions require an immutable fingerprint.",
@@ -740,6 +752,10 @@ hpcSubmitInternal <- function(spec_encoded, session_env = NULL,
                     AND out.reuse_class IN ('server_reusable','client_safe')))
           ORDER BY tj.attached_at DESC LIMIT 1", params = list(tracking_id))
       if (nrow(completed_primary) == 1L) {
+        if (!.dshpc_verify_job_outputs(db, completed_primary$job_id[1])) {
+          stop("Completed primary output integrity check failed; recompute it.",
+            call. = FALSE)
+        }
         if (!identical(as.character(completed_primary$spec_hash[1]), spec_hash)) {
           stop("Tracked primary specification does not match.", call. = FALSE)
         }
@@ -838,6 +854,10 @@ hpcSubmitInternal <- function(spec_encoded, session_env = NULL,
         stop("Tracked primary specification does not match.", call. = FALSE)
       }
       existing_job <- .store_get_job(db, primary$job_id[1])
+      if (existing_job$state %in% c("FINISHED", "PUBLISHED") &&
+          !.dshpc_verify_job_outputs(db, primary$job_id[1])) {
+        stop("Completed output integrity check failed; recompute it.", call. = FALSE)
+      }
       .db_log_event(db, primary$job_id[1], "shared_attached")
       return(list(job_id = primary$job_id[1], tracking_id = tracking_id,
         state = existing_job$state,
@@ -887,7 +907,7 @@ hpcSubmitInternal <- function(spec_encoded, session_env = NULL,
     )
   } else {
     # Has artifact steps -- needs the worker daemon
-    tryCatch(.dshpc_worker_start(), error = function(e) NULL)
+    if (.dshpc_should_autostart_worker()) .dshpc_worker_start(explicit = FALSE)
   }
 
   job <- .store_get_job(db, job_id)
@@ -966,13 +986,14 @@ hpcLoadOutputInternal <- function(job_id_or_symbol, output_name,
          "'. Access denied.", call. = FALSE)
 
   out <- DBI::dbGetQuery(db,
-    "SELECT path_or_ref, kind FROM outputs WHERE job_id = ? AND name = ?
+    "SELECT path_or_ref, kind, content_sha256 FROM outputs WHERE job_id = ? AND name = ?
      ORDER BY id DESC LIMIT 1",
     params = list(job_id, output_name))
   if (nrow(out) == 0)
     stop("Output '", output_name, "' not found for job ", job_id, ".", call. = FALSE)
 
   path <- out$path_or_ref[1]
+  .dshpc_verify_output(as.list(out[1, ]), job_id)
   path <- .dshpc_validate_job_artifact_path(path, job_id,
     check_tree = TRUE)
 
@@ -1331,29 +1352,32 @@ hpcSchedulerStatusInternal <- function() {
 #' Key arrives B64-encoded from client to avoid Opal parser issues.
 #' @keywords internal
 .verify_admin_key <- function(admin_key) {
-  expected <- .dshpc_option("admin_key", NULL)
-
-  if (is.null(expected) || !nzchar(expected))
+  expected <- .dshpc_admin_key_hashes()
+  if (!length(expected))
     stop("Admin access is not enabled on this server.", call. = FALSE)
-
-  # Decode B64 transport
-  decoded <- .ds_arg(admin_key)
+  .dshpc_admin_rate_limit()
+  decoded <- tryCatch(.ds_arg(admin_key), error = function(e) NULL)
   if (is.list(decoded)) decoded <- decoded$.admin_key
-
-  if (is.null(decoded) || !nzchar(decoded))
+  if (!is.character(decoded) || length(decoded) != 1L || is.na(decoded) ||
+      !nzchar(decoded) || nchar(decoded, type = "bytes") > 4096L)
     stop("Access denied: admin_key required.", call. = FALSE)
-
-  if (!identical(decoded, expected))
+  actual <- digest::digest(decoded, "sha256", serialize = FALSE, raw = TRUE)
+  # Always compare two fixed-size digests, including during key rotation.
+  dummy <- digest::digest("dshpc:disabled-admin-key", "sha256",
+    serialize = FALSE, raw = TRUE)
+  active <- seq_len(2L) <= length(expected)
+  expected <- c(expected, rep(list(dummy), 2L - length(expected)))
+  matches <- vapply(expected, function(hash)
+    .Call(C_dshpc_constant_time_equal, actual, hash), logical(1))
+  if (!any(matches & active))
     stop("Access denied: invalid admin_key.", call. = FALSE)
-
   invisible(TRUE)
 }
 
 #' Check if admin is configured
 #' @keywords internal
 .admin_is_configured <- function() {
-  key <- .dshpc_option("admin_key", NULL)
-  !is.null(key) && nzchar(key)
+  length(.dshpc_admin_key_hashes()) > 0L
 }
 
 #' List ALL Jobs (admin only)

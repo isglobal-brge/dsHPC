@@ -38,14 +38,14 @@ test_that("registered outputs and step references stay inside their job", {
     trusted_hpc_call(hpcLoadOutputInternal, handle, "forged",
       required_label = "confinement-test"),
     error = function(e) conditionMessage(e))
-  expect_match(load_error, "outside its job boundary", fixed = TRUE)
+  expect_match(load_error, "no verified content identity", fixed = TRUE)
   expect_false(grepl(outside, load_error, fixed = TRUE))
   result_error <- tryCatch(hpcResultDS(handle),
     error = function(e) conditionMessage(e))
   expect_identical(result_error, "Job result is unavailable.")
   expect_false(grepl(outside, result_error, fixed = TRUE))
   expect_error(trusted_hpc_call(get_job_output_ref, handle$job_id, "forged",
-    required_label = "confinement-test"), "outside its job boundary")
+    required_label = "confinement-test"), "no verified content identity")
 })
 
 test_that("successful runners cannot register symlinked artifact trees", {
@@ -105,10 +105,14 @@ test_that("cache, copy, and publishers reject symlink traversal", {
   skip_if_not(isTRUE(linked), "symbolic links are unavailable")
 
   hash <- dsHPC:::.step_cache_hash(step, NULL)
-  dsHPC:::.store_update_step(db, "job_link_source", 1L,
+  expect_error(dsHPC:::.store_update_step(db, "job_link_source", 1L,
     state = "done", step_hash = hash,
     output_ref = file.path("artifacts", "job_link_source", "step_001",
-      "output"))
+      "output")), "artifact tree failed validation")
+  # A corrupted old row is still rejected at the cache boundary.
+  DBI::dbExecute(db, "UPDATE steps SET state = 'done', step_hash = ?,
+    output_ref = ? WHERE job_id = 'job_link_source' AND step_index = 1",
+    params = list(hash, "artifacts/job_link_source/step_001/output"))
   dsHPC:::.store_update_job(db, "job_link_source", state = "FINISHED",
     step_index = 1L)
   dsHPC:::.store_create_job(db, "job_link_target", "owner", spec, 1L)

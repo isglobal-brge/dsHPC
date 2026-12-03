@@ -410,6 +410,7 @@
                                  reuse_class = NULL) {
   path_or_ref <- .dshpc_validate_job_artifact_path(path_or_ref, job_id,
     check_tree = TRUE)
+  .dshpc_assert_artifact_budget(path_or_ref, "output")
   integrity <- .dshpc_content_manifest(path_or_ref)
   size_bytes <- .normalize_output_size_bytes(size_bytes)
   if (!is.logical(safe_for_client) || length(safe_for_client) != 1L ||
