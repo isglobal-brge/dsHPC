@@ -17,6 +17,5 @@ ds_pipeline_node(id, step, inputs = NULL)
 A `dshpc_pipeline_node`.
 }
 \description{
-Internal builder for domain packages composing dsHPC DAGs server-side.
+Pure builder for domain packages composing dsHPC DAGs server-side.
 }
-\keyword{internal}

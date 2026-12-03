@@ -24,8 +24,8 @@ ds_job(
 dsHPC number placeholder, dsHPC resolves that placeholder on submit using
 the next visible job number on each server.}
 
-\item{label}{Required domain label identifying the server-side package that
-submitted the job.}
+\item{label}{Domain label identifying the submitting package. ds_submit() infers a missing
+label from its trusted caller; hpcSubmitInternal() requires an explicit label.}
 
 \item{tags}{Optional character vector of operational tags.}
 
@@ -40,13 +40,12 @@ submitted the job.}
 
 \item{dag}{Optional raw DAG list for advanced callers.}
 
-\item{...}{Additional server-side job specification fields.}
+\item{...}{Optional reuse_fingerprint, cache, or cacheable fields. Unknown fields fail.}
 }
 \value{
 A `dshpc_job` object.
 }
 \description{
-Internal builder for server-side domain packages that prefer a typed helper
+Pure builder for server-side domain packages that prefer a typed helper
 over raw lists.
 }
-\keyword{internal}

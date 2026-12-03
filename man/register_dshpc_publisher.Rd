@@ -4,12 +4,17 @@
 \alias{register_dshpc_publisher}
 \title{Register a publisher plugin}
 \usage{
-register_dshpc_publisher(kind, fn, overwrite = FALSE)
+register_dshpc_publisher(kind, fn, overwrite = FALSE,
+  interface = c("v1", "v2"), validator = NULL)
 }
 \arguments{
 \item{kind}{Character; publisher kind (e.g. "imaging_asset", "radiomics_dataset").}
 
-\item{fn}{Function; publisher function(job_id, step, output_dir, db) -> list.}
+\item{fn}{V1: function(job_id, step, output_dir, db). V2:
+function(context, outputs) returning ds_publication().}
+\item{interface}{Callback version; v1 retains compatibility.}
+\item{validator}{Required for v2: function(context, outputs), returning exactly
+TRUE after domain schema, membership and provenance checks.}
 
 \item{overwrite}{Logical; replace a publisher owned by the same registering
 package. Defaults to `FALSE`; cross-package replacement is denied.}
@@ -17,6 +22,8 @@ package. Defaults to `FALSE`; cross-package replacement is denied.}
 \description{
 Called by domain packages such as dsImaging to register
 publish logic. dsHPC calls the registered function when a
-publish_asset or publish_dataset step completes. Registration records the
+publish_asset or publish_dataset step completes. V2 context includes a stable publication_key for idempotent domain commits and
+contains no database handle. Unknown requested publishers fail closed.
+Registration records the
 calling package and execution requires a matching job-label family.
 }

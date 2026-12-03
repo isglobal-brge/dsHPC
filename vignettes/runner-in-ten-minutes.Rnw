@@ -1,0 +1,110 @@
+%\VignetteIndexEntry{A runner in ten minutes}
+%\VignetteEngine{utils::Sweave}
+%\VignetteEncoding{UTF-8}
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{hyperref}
+\title{A runner in ten minutes}
+\author{dsHPC}
+\begin{document}
+\maketitle
+
+A domain package author writes an ordinary script, declares its inputs and
+outputs, registers the runner, and submits a server-built job. This vignette
+uses synthetic data. Exported SDK functions are not remote DataSHIELD methods.
+
+<<setup, echo=FALSE>>=
+options(dshpc.worker_autostart = FALSE)
+library(dsHPC)
+fixture <- tempfile("dshpc-vignette-", fileext = ".csv")
+writeLines(c("value", "1", "2", "3"), fixture)
+@
+
+\section{Write an ordinary script}
+Install this script with your domain package. The approved Python environment
+is selected by the operator. Parameters arrive in a private JSON file, not
+shell text or environment variables.
+
+\begin{verbatim}
+import argparse, csv, json
+from pathlib import Path
+p = argparse.ArgumentParser()
+p.add_argument("--request", required=True)
+p.add_argument("--output", required=True)
+a = p.parse_args()
+r = json.loads(Path(a.request).read_text())
+with open(r["inputs"]["table"]["path"]) as f:
+    rows = list(csv.DictReader(f))
+Path(a.output, "metrics.json").write_text(
+    json.dumps({"rows": len(rows)}))
+\end{verbatim}
+
+\section{Declare and test the contract}
+The constructor is pure. A declaration requires no worker, database or cloud.
+JSON syntax and checksums are enforced by dsHPC; scientific schema and complete
+membership are validated by the domain publisher before reuse.
+
+<<declare>>=
+runner <- ds_runner("dsExample_qc", command = "python",
+  args = c("/opt/dsexample/qc.py", "--request", "{request_file}",
+           "--output", "{output_dir}"),
+  params = list(threshold = ds_param("number", min = 0, max = 1)),
+  inputs = list(table = ds_input("table")),
+  outputs = list(metrics = ds_output("metrics.json", "json", "qc_v1")),
+  resources = list(memory_mb = 256L, cpu_slots = 1L), timeout_secs = 60)
+
+result <- ds_test_runner(runner, params = list(threshold = 0.5),
+  artifacts = list(table = ds_input_file(fixture, "table")),
+  execute = function(request, output_dir) {
+    stopifnot(request$schema_version == 1L)
+    data <- read.csv(request$inputs$table$path)
+    jsonlite::write_json(list(rows = nrow(data)),
+      file.path(output_dir, "metrics.json"), auto_unbox = TRUE)
+  })
+stopifnot(grepl("^[a-f0-9]{64}$", result$metrics$sha256))
+@
+
+This fake exercises staging, parameter validation and output contracts, then
+removes its temporary files. It cannot test subprocesses, containers or
+attestation. A normal integration test submits to a supervised worker.
+
+\section{Register and submit inside your domain package}
+The next chunk belongs to an installed, trusted domain namespace. A standalone
+analyst R call is deliberately denied. The domain first authorizes the user's
+Resource and prepares the smallest required input. The operator approves the
+runtime and starts the worker using an explicit configuration file.
+
+<<submit, eval=FALSE>>=
+register_dshpc_runner(runner)
+job <- ds_job(label = "dsExample", visibility = "global",
+  steps = list(ds_step_run_artifact("dsExample_qc",
+    params = list(threshold = 0.5),
+    artifacts = list(table = ds_input_file(authorized_csv, "table")))))
+handle <- ds_submit(job, session_env = owner_env)
+# Keep the private handle on the server; expose only its public tracking_id.
+@
+
+\section{Observe from an analyst client}
+The domain client returns public per-site tracking IDs. dsHPCClient observes
+those IDs; it never constructs runner specifications.
+
+<<observe, eval=FALSE>>=
+dsHPCClient::ds.hpc.wait(conns, tracking_ids, timeout = 60)
+dsHPCClient::ds.hpc.result(conns, tracking_ids)
+dsHPCClient::ds.hpc.outputs(conns, tracking_ids)
+@
+
+A terminal root may represent success or failure. The arbitrary metrics JSON
+remains private until a domain publisher validates and publishes an opaque
+reference. It is not automatically a client-safe summary. Loading a shared
+output assigns an opaque reference on the server and still requires domain
+access checks before any scientific result can be returned.
+
+For named DAG ports, v2 publishers, migration of dsImaging, and all exact
+contracts, read SDK.md in the package source. Production never accepts the
+simulated attestation verifier.
+
+<<cleanup, echo=FALSE>>=
+unlink(fixture)
+@
+\end{document}

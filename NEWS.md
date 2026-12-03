@@ -1,3 +1,55 @@
+# dsHPC 0.5.0
+
+* Added exported typed runner/parameter/input/output/job/pipeline builders,
+  direct-list ds_submit(), named output references, synthetic in-process test
+  helpers, SDK.md and the vignette "A runner in ten minutes". These exports
+  are server-package APIs, not generic DataSHIELD submission methods.
+* Unsupported assign_table, assign_resource, assign_expr and aggregate steps
+  now fail at submission and when encountered in old persisted jobs.
+* Shell runners, interpreter text execution and command wrappers are rejected.
+  New request_v1 runners receive typed parameters and staged input descriptors
+  in JSON. Legacy argv_v1 accepts bounded finite primitive scalar values.
+  Parameter values are no longer copied to runner environment variables or
+  diagnostic logs. The built-in Parquet staging runner is a static script.
+* Added v2 publisher callbacks with a required domain validator, typed opaque
+  publication, stable idempotency key and no database handle. V1 callbacks
+  remain supported. An unknown named publisher fails closed.
+* Worker settings use typed parsing and an explicit production configuration
+  file. Autostart defaults off and disabled autostart is respected at submit.
+  Installation does not download runtimes or modify operator profiles.
+* Backend/scheduler operations are bounded by finite timeouts. Container
+  execution uses per-job read-only input and own-output mounts, network off by
+  default, and restrictive Kubernetes identity/network/security policy.
+* Enforced the single-host local SQLite rule. Registry schema 4 records output
+  SHA-256 checksums, verified before reuse/materialization; old unhashed output
+  cannot be silently reused. Admin authentication supports constant-time
+  digest comparison and key rotation.
+* Delegated results require authenticated job/attempt/runtime-bound content
+  manifests and reject replay. Optional confidential staging uses per-job AEAD
+  and pluggable attestation verification. The simulated verifier is tests-only
+  and refused in production. Unsupported SNP/GPU attestation fails closed;
+  real Confidential Space/cloud and hardware acceptance remain deployment tests.
+
+## Migration from 0.4.x
+
+* Drain old jobs before incompatible runner/runtime changes. Stop old workers,
+  back up the local database and matching artifacts, then upgrade and restart
+  from the same explicit typed configuration. Never share SQLite WAL state
+  across hosts or a network filesystem. See docs/TOPOLOGY.md and DEPLOYMENT.md.
+* Replace shell/-c/-e runner definitions with installed static scripts or
+  modules. Migrate parameters to ds_param() and request_v1; remove dependence
+  on DSHPC_CFG_*, arbitrary inherited environment and command/env logging.
+  Only allowlisted non-secret runtime knobs may be set through runner env.
+* Existing decoded-list hpcSubmitInternal(), config= argument and v1 publishers
+  remain available. Existing private/global visibility and logical tracking
+  IDs keep their meanings. ds_submit() can infer the caller's domain label.
+* Replace placeholder session operations with real domain preparation before
+  submission and authorized domain materialization after completion. Exporting
+  an R SDK helper never makes it an approved remote DataSHIELD method.
+* dsImaging can migrate separately from its current API; SDK.md gives exact
+  registration, builder, input/parameter and publisher changes. Content and
+  cohort authorization remain domain responsibilities; reuse is not access.
+
 # dsHPC 0.4.0
 
 * Compiled DAG jobs dispatch independent artifact nodes concurrently, with

@@ -17,4 +17,3 @@ A pipeline is a directed acyclic graph of named nodes. The server validates
 the graph, topologically orders it, and executes it through the normal durable
 dsHPC job machinery.
 }
-\keyword{internal}

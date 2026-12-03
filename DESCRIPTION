@@ -1,7 +1,7 @@
 Package: dsHPC
 Type: Package
 Title: DataSHIELD Durable Federated Job Runtime
-Version: 0.4.0
+Version: 0.5.0
 Authors@R: c(
     person("David", "Sarrat González", role = c("aut", "cre"), email = "david.sarrat@isglobal.org"),
     person("Juan R", "González", role = "aut", email = "juanr.gonzalez@isglobal.org"))
@@ -9,14 +9,16 @@ Author: David Sarrat González [aut, cre],
     Juan R González [aut]
 Maintainer: David Sarrat González <david.sarrat@isglobal.org>
 Description: Server-side DataSHIELD package for durable federated job execution.
-    Provides a two-plane execution model: session-plane steps (DataSHIELD
-    assign/aggregate) and artifact-plane steps (processx-launched subprocesses
-    with allowlisted runners). Jobs persist in a local SQLite database, survive
+    Provides a typed server-package SDK, trusted publication steps and
+    artifact-plane subprocesses with allowlisted argv-only runners. Jobs persist in a local SQLite database, survive
     session restarts, and are dispatched by a dedicated worker daemon. Includes
     transactional state, quota enforcement, audit trail, shared logical job
     tracking, server-side output reuse, and disclosure-safe result publication.
 License: MIT + file LICENSE
 Encoding: UTF-8
+OS_type: unix
+SystemRequirements: POSIX operating system; Python (>= 3.9) and the Python
+    cryptography package (>= 41) for optional delegated execution
 Depends:
     R (>= 4.1.0)
 Imports:
