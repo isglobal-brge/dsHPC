@@ -376,7 +376,7 @@ test_that("clone recovery requires the current conservative reuse contract", {
     dsHPC:::.db_register_output(db, source_id, 1L, "values", "server_object",
       source_path, safe_for_client = FALSE, reuse_class = "server_reusable")
     dsHPC:::.store_update_step(db, source_id, 1L, state = "done",
-      output_ref = source_dir)
+      output_ref = file.path("artifacts", source_id, "step_001", "output"))
     dsHPC:::.store_update_job(db, source_id, state = "FINISHED",
       step_index = 1L, finished_at = "2026-01-01T00:00:00.000Z")
     dsHPC:::.store_create_job(db, target_id, "target-owner", case$target, 1L,

@@ -10,8 +10,7 @@
 .DSHPC_RUNTIME_TYPES <- c("embedded", .DSHPC_UNIT_TYPES)
 
 .dshpc_units_file <- function() {
-  value <- .dshpc_option("units_file",
-    Sys.getenv("DSHPC_UNITS_FILE", unset = ""))
+  value <- .dshpc_option("units_file", "")
   value <- as.character(value %||% "")[1L]
   if (is.na(value) || !nzchar(value) || nchar(value, type = "bytes") > 4096L) {
     stop("HPC unit catalogue is not configured.", call. = FALSE)

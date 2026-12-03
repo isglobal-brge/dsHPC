@@ -156,11 +156,13 @@
   DBI::dbExecute(db, "CREATE TABLE IF NOT EXISTS delegation_contexts (
     job_id TEXT NOT NULL, step_index INTEGER NOT NULL,
     attempt_id TEXT NOT NULL, context_json TEXT NOT NULL,
-    policy_json TEXT NOT NULL, PRIMARY KEY(job_id, step_index))")
+    policy_json TEXT NOT NULL, PRIMARY KEY(job_id, step_index),
+    FOREIGN KEY(job_id) REFERENCES jobs(job_id) ON DELETE CASCADE)")
   DBI::dbExecute(db, "CREATE TABLE IF NOT EXISTS delegation_acceptances (
     receipt_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL,
     step_index INTEGER NOT NULL, attempt_id TEXT NOT NULL,
-    accepted_at TEXT NOT NULL, UNIQUE(job_id, step_index, attempt_id))")
+    accepted_at TEXT NOT NULL, UNIQUE(job_id, step_index, attempt_id),
+    FOREIGN KEY(job_id) REFERENCES jobs(job_id) ON DELETE CASCADE)")
   DBI::dbExecute(db, "CREATE TABLE IF NOT EXISTS admin_auth_rate (
     scope TEXT PRIMARY KEY, window_start INTEGER NOT NULL,
     attempts INTEGER NOT NULL)")

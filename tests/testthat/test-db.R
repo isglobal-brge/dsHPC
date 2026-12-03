@@ -218,3 +218,19 @@ test_that("event logging works", {
   expect_equal(nrow(events), 2L)  # created + test_event
   expect_true(any(events$event == "test_event"))
 })
+
+test_that("job deletion removes its delegation state", {
+  home <- setup_test_home()
+  withr::local_options(list(dshpc.home = home))
+  on.exit(cleanup_test_home(home))
+  db <- dsHPC:::.db_connect()
+  on.exit(dsHPC:::.db_close(db), add = TRUE)
+  dsHPC:::.store_create_job(db, "job_retired", "testuser", make_test_spec(), 1L)
+  DBI::dbExecute(db, "INSERT INTO delegation_contexts VALUES ('job_retired', 1, 'attempt_1', '{}', '{}')")
+  DBI::dbExecute(db, "INSERT INTO delegation_acceptances VALUES ('receipt', 'job_retired', 1, 'attempt_1', '2026-01-01')")
+  DBI::dbExecute(db, "DELETE FROM events WHERE job_id = 'job_retired'")
+  DBI::dbExecute(db, "DELETE FROM steps WHERE job_id = 'job_retired'")
+  DBI::dbExecute(db, "DELETE FROM jobs WHERE job_id = 'job_retired'")
+  expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM delegation_contexts")$n, 0L)
+  expect_equal(DBI::dbGetQuery(db, "SELECT count(*) n FROM delegation_acceptances")$n, 0L)
+})
