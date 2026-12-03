@@ -65,6 +65,10 @@ are rejected because they could broaden mounts, privileges or networking.
 Explicit `container_network: host` is a site decision to enable networking.
 Ordinary local processes and external transport wrappers remain trusted code;
 containers on ordinary hardware do not protect plaintext from a privileged host.
+Native embedded, Slurm and external runners have no OS mount or network isolation
+provided by dsHPC: use only trusted site code, or select an approved container
+adapter. Signing proves a pinned supervisor accepted the result; it does not
+make an unconfined native process safe for untrusted code.
 
 Kubernetes manifests use exact PVC `subPath` mounts for admitted inputs and own
 output, a private memory `emptyDir`, no service-account token, disabled service

@@ -921,6 +921,8 @@
       .dshpc_assert_artifact_budget(out_dir, "output")
       runner_config <- .load_runner_config(runner_name)
       if (is.null(runner_config)) stop("Runner contract is unavailable.")
+      .dshpc_assert_runtime_identity(.store_get_spec(db, jid),
+        runner_overrides = stats::setNames(list(runner_config), runner_name))
       contracts <- .dshpc_validate_output_contract(out_dir, runner_config)
       if (identical(runner_config$protocol, "request_v1")) {
         actual <- list.files(out_dir, all.files = TRUE, no.. = TRUE,

@@ -8,6 +8,7 @@
 #' @keywords internal
 .run_artifact_step <- function(db, job_id, step_index, step, step_dir, input_dir,
                                settings = .dshpc_settings(), attempt_id = NULL) {
+  .dshpc_assert_delegation_policy(.store_get_spec(db, job_id), settings)
   prepared <- .prepare_artifact_command(db, job_id, step_index, step, step_dir, input_dir)
   backend <- .executor_backend_name(settings)
   if (!identical(backend, "embedded")) {
@@ -51,8 +52,8 @@
     }
     proc <- processx::process$new(
       command = prepared$command, args = prepared$args,
-      stdout = file.path(step_dir, "stdout.log"),
-      stderr = file.path(step_dir, "stderr.log"),
+      stdout = "/dev/null",
+      stderr = "/dev/null",
       env = prepared$env_vars, cleanup = TRUE, cleanup_tree = TRUE)
     return(proc$get_pid())
   }
@@ -63,8 +64,8 @@
   exit_file <- shQuote(file.path(step_dir, "exit_code"))
   exit_tmp <- shQuote(file.path(step_dir, "exit_code.tmp"))
   child_pid_file <- shQuote(file.path(step_dir, "child.pid"))
-  stdout_file <- shQuote(file.path(step_dir, "stdout.log"))
-  stderr_file <- shQuote(file.path(step_dir, "stderr.log"))
+  stdout_file <- shQuote("/dev/null")
+  stderr_file <- shQuote("/dev/null")
   env_vars <- prepared$env_vars
   env_lines <- character(0)
   if (length(env_vars) > 0) {
@@ -148,19 +149,13 @@
     released <- TRUE
     return(proc$get_pid())
   }
-  clean_env <- paste(vapply(names(env_vars), function(nm) {
-    shQuote(paste0(nm, "=", as.character(env_vars[[nm]])))
-  }, character(1)), collapse = " ")
-  launch <- sprintf(
-    "cd %s && %s -i %s %s /bin/sh %s >/dev/null 2>&1 & echo $!",
-    shQuote(step_dir), shQuote(env_command), clean_env,
-    shQuote(nohup_command), shQuote(script))
-  pid <- tryCatch(
-    as.integer(system2("/bin/sh", c("-c", launch), stdout = TRUE,
-                       stderr = FALSE)[1]),
-    error = function(e) NA_integer_)
-  if (is.na(pid)) stop("Failed to launch artifact runner.", call. = FALSE)
-  pid
+  proc <- .dshpc_with_private_umask(processx::process$new(
+    command = nohup_command, args = c("/bin/sh", script),
+    stdout = "/dev/null", stderr = "/dev/null", env = env_vars,
+    cleanup = FALSE, cleanup_tree = FALSE))
+  if (!is.null(job_id) && !is.null(step_index))
+    .proc_registry[[paste0(job_id, "_", step_index)]] <- proc
+  proc$get_pid()
 }
 
 #' Build the minimal environment inherited by an artifact runner
@@ -201,6 +196,8 @@
 #' Prepare an allowlisted artifact runner command for an executor backend.
 #' @keywords internal
 .prepare_artifact_command <- function(db, job_id, step_index, step, step_dir, input_dir) {
+  .dshpc_check_disk_budget()
+  .dshpc_assert_artifact_budget(input_dir, "input")
   runner_name <- step$runner
   runner_config <- .load_runner_config(runner_name)
   if (is.null(runner_config)) stop("Runner '", runner_name, "' not found.", call. = FALSE)
@@ -228,20 +225,64 @@
     command <- py$python
   }
 
-  args <- .build_runner_args(runner_config, step, step_dir, input_dir)
-
-  # Wrap with /usr/bin/env so runner-declared env vars in runner_config$env are
-  # actually applied to the spawned process, regardless of how processx handles
-  # the `env =` argument (some configurations silently drop appended entries).
-  if (!is.null(runner_config$env) && is.list(runner_config$env) &&
-      length(runner_config$env) > 0 && file.exists("/usr/bin/env")) {
-    env_args <- c(unname(vapply(names(runner_config$env), function(k) {
-      v <- as.character(runner_config$env[[k]])
-      paste0(k, "=", v)
-    }, character(1))), command)
-    args <- c(env_args, args)
-    command <- "/usr/bin/env"
+  request_dir <- file.path(step_dir, "input")
+  .dshpc_with_private_umask(dir.create(request_dir, recursive = TRUE,
+    showWarnings = FALSE, mode = "0770"))
+  .dshpc_validate_job_artifact_path(request_dir, job_id, check_tree = TRUE)
+  request_file <- NULL
+  if (identical(runner_config$protocol, "request_v1")) {
+    # The request and admitted inputs are immutable from the runner's view.
+    # DAG outputs are copied by the SDK helper where a file contract is declared.
+    source_dir <- input_dir
+    if (!is.null(source_dir) && !identical(source_dir, request_dir)) {
+      for (nm in names(runner_config$inputs %||% list())) {
+        relative <- runner_config$inputs[[nm]]$file
+        if (!is.null(relative)) {
+          candidate <- file.path(source_dir, relative)
+          if (file.exists(candidate)) {
+            .dshpc_validate_job_artifact_path(candidate, job_id, check_tree = TRUE)
+            target <- file.path(request_dir, relative)
+            .dshpc_with_private_umask(dir.create(dirname(target), recursive = TRUE,
+              showWarnings = FALSE, mode = "0770"))
+            if (!file.copy(candidate, target, overwrite = FALSE))
+              stop("Unable to stage a declared runner input.", call. = FALSE)
+          }
+        }
+      }
+    }
+    input_dir <- request_dir
+    request <- .dshpc_prepare_runner_request(step, runner_config, input_dir)
+    request_settings <- .dshpc_settings_for_spec(job_spec)
+    if (!identical(.executor_backend_name(request_settings), "embedded")) {
+      for (name in names(request$inputs))
+        request$inputs[[name]]$path <- .backend_map_path(request$inputs[[name]]$path,
+          "local_to_backend", request_settings)
+    }
+    request_file <- file.path(request_dir, "request.json")
+    .dshpc_with_private_umask(writeLines(jsonlite::toJSON(request,
+      auto_unbox = TRUE, null = "null", digits = NA), request_file, useBytes = TRUE))
   }
+  # Package runner resources are copied individually into the admitted RO tree.
+  resource_dir <- system.file("runners", package = "dsHPC")
+  templates <- as.character(runner_config$args_template %||% character())
+  resources <- templates[startsWith(templates, "{runner_dir}/")]
+  if (length(resources)) {
+    target_dir <- file.path(request_dir, ".runner")
+    .dshpc_with_private_umask(dir.create(target_dir, showWarnings = FALSE, mode = "0770"))
+    for (resource in resources) {
+      relative <- substring(resource, nchar("{runner_dir}/") + 1L)
+      if (!grepl("^[A-Za-z0-9_.-]+$", relative) || grepl("..", relative, fixed = TRUE))
+        stop("Runner resource must be a single installed file.", call. = FALSE)
+      source <- file.path(resource_dir, relative)
+      if (!file.exists(source) || .dshpc_path_is_symlink(source) ||
+          !file.copy(source, file.path(target_dir, relative), overwrite = TRUE))
+        stop("Installed runner resource is unavailable.", call. = FALSE)
+    }
+    resource_dir <- target_dir
+  }
+  .dshpc_assert_artifact_budget(request_dir, "input")
+  args <- .build_runner_args(runner_config, step, step_dir, input_dir,
+    request_file = request_file, runner_dir = resource_dir)
   output_dir <- file.path(step_dir, "output")
 
   # Runners start from a small explicit environment. HOME and temporary files
@@ -273,29 +314,13 @@
       NVIDIA_VISIBLE_DEVICES = gpu_csv,
       DSHPC_GPU_DEVICES = gpu_csv)
   }
-  if (!is.null(step$config)) {
-    for (nm in names(step$config)) {
-      val <- step$config[[nm]]
-      if (is.null(val) || is.list(val)) next
-      upper <- toupper(nm)
-      if (upper %in% .BLOCKED_ENV_VARS)
-        stop("Config key '", nm, "' is blocked for security.", call. = FALSE)
-      val_str <- if (length(val) > 1) paste(val, collapse = ",")
-                 else as.character(val)
-      new_var <- val_str
-      names(new_var) <- paste0("DSHPC_CFG_", upper)
-      env_vars <- c(env_vars, new_var)
-    }
-  }
-
   # Runner-declared env vars from the YAML config (e.g. MKL workarounds for
   # torch under Rosetta emulation). Anything in runner_config$env is merged in.
   if (!is.null(runner_config$env) && is.list(runner_config$env)) {
     for (nm in names(runner_config$env)) {
       if (!nzchar(nm)) next
-      if (toupper(nm) %in% .BLOCKED_ENV_VARS ||
-          startsWith(toupper(nm), "DSHPC_")) {
-        stop("Runner env variable '", nm, "' is reserved.", call. = FALSE)
+      if (!nm %in% .DSHPC_RUNNER_ENV_ALLOWLIST) {
+        stop("Runner env variable '", nm, "' is not an allowed runtime setting.", call. = FALSE)
       }
       v <- as.character(runner_config$env[[nm]])
       names(v) <- nm
@@ -309,20 +334,16 @@
   env_vars <- env_vars[named]
   env_vars <- env_vars[!duplicated(names(env_vars), fromLast = TRUE)]
 
-  # Persist the resolved command/args/env next to the step output. Useful for
-  # post-mortem debugging when a runner exits non-zero; harmless otherwise.
-  tryCatch(.dshpc_with_private_umask(writeLines(
-    c(paste0("# job=", job_id, " step=", step_index),
-      paste0("# command=", command),
-      paste0("# args=", paste(args, collapse = " ")),
-      paste(names(env_vars), env_vars, sep = "=")),
-    file.path(step_dir, "env.log"))), error = function(e) NULL)
-  tryCatch(Sys.chmod(file.path(step_dir, "env.log"), "0660",
-                     use_umask = FALSE), error = function(e) NULL)
+  # Diagnostic metadata contains no argument or environment values. Raw runner
+  # stdout/stderr are discarded because approved code can echo sensitive input.
+  .dshpc_with_private_umask(writeLines(c(
+    paste0("runner=", runner_name), paste0("argument_count=", length(args)),
+    paste0("environment_names=", paste(names(env_vars), collapse = ","))),
+    file.path(step_dir, "env.log")))
   list(command = command, raw_command = raw_command, args = args,
        env_vars = env_vars, step = step, input_dir = input_dir,
-       step_dir = step_dir,
-       output_dir = output_dir, runner_config = runner_config)
+       request_dir = request_dir, request_file = request_file, runner_dir = resource_dir,
+       step_dir = step_dir, output_dir = output_dir, runner_config = runner_config)
 }
 
 #' Check if a job's artifact step is still running via processx handle
@@ -370,16 +391,19 @@
 }
 
 #' @keywords internal
-.build_runner_args <- function(runner_config, step, step_dir, input_dir) {
+.build_runner_args <- function(runner_config, step, step_dir, input_dir,
+                               request_file = NULL, runner_dir = NULL) {
   tmpl <- runner_config$args_template
   if (is.null(tmpl)) return(character(0))
   in_dir <- input_dir %||% step_dir
   out_dir <- file.path(step_dir, "output")
   vapply(tmpl, function(a) {
+    a <- gsub("{request_file}", request_file %||% file.path(step_dir, "input", "request.json"), a, fixed = TRUE)
+    a <- gsub("{runner_dir}", runner_dir %||% system.file("runners", package = "dsHPC"), a, fixed = TRUE)
     a <- gsub("{input_dir}", in_dir, a, fixed = TRUE)
     a <- gsub("{output_dir}", out_dir, a, fixed = TRUE)
     a <- gsub("{step_dir}", step_dir, a, fixed = TRUE)
-    if (!is.null(step$config)) {
+    if (!identical(runner_config$protocol, "request_v1") && !is.null(step$config)) {
       for (nm in names(step$config)) {
         val <- step$config[[nm]]
         if (is.null(val) || is.list(val)) next

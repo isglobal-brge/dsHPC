@@ -4,7 +4,7 @@
 `--network none`. Apptainer and Singularity receive
 `--containall --net --network none`; their default host networking is therefore
 disabled for runner execution. The admitted runner environment is passed
-explicitly after containment, preserving input/output paths and configuration
+explicitly after containment, preserving admitted runtime knobs and input/output paths
 without inheriting the worker environment.
 
 Apptainer/Singularity isolation requires a Linux runtime host with network
@@ -20,9 +20,9 @@ that `/proc/self/ns/net` differs from the runtime host's namespace and that
 `/proc/net/dev` contains only loopback. Missing inspection facilities, refused
 namespace flags, a runtime silently sharing the host namespace, or an additional
 network interface cause failure. The generated step script records the exit
-status and emits a clear isolation requirement message. It never retries with
-networking enabled. Conflicting network arguments in administrator runner
-`extra_args` are rejected when the network mode is `none`.
+status. Raw runner output is discarded. It never retries with
+networking enabled. All administrator runner `extra_args` are rejected; typed settings select the
+approved network and resource policy.
 
 The checks execute on the actual runtime host, including an external HPC unit;
 the submitting Rock's namespace capabilities are not used to infer remote
@@ -43,3 +43,13 @@ Runtime references:
 - [Apptainer exec containment options](https://apptainer.org/docs/user/main/cli/apptainer_exec.html)
 - [Apptainer namespace requirements](https://apptainer.org/docs/admin/main/user_namespace.html)
 - [SingularityCE network virtualization](https://docs.sylabs.io/guides/latest/user-guide/networking.html)
+
+Kubernetes applies a job-specific deny-ingress/deny-egress NetworkPolicy before
+creating a runner Pod and requires `kubernetes_network_policy_enforced: true`.
+The CNI must enforce NetworkPolicy, and administrators must prevent other
+additive policies from allowing traffic in the runner namespace. See the
+[upstream policy model](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+and [deployment configuration](DEPLOYMENT.md). Kubernetes and container runners
+also expose only admitted per-job input mounts (read-only) and own output (writable).
+Apptainer uses `--no-eval --no-privs --drop-caps ALL` alongside explicit mount
+isolation; these are documented in the [Apptainer CLI](https://apptainer.org/docs/user/latest/cli/apptainer_exec.html).

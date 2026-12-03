@@ -11,15 +11,17 @@ test_that("configuration parsing agrees across environment, options and YAML", {
   withr::local_options(dshpc.max_parallel_steps = "3")
   expect_identical(dsHPC:::.dshpc_settings()$max_parallel_steps, 3L)
   path <- tempfile(fileext = ".yml")
-  on.exit(unlink(path))
+  on.exit(unlink(path), add = TRUE)
   yaml::write_yaml(list(schema_version = 1L, mode = "development",
     max_parallel_steps = "4", worker_autostart = FALSE), path)
   withr::local_options(list(dshpc.config_file = path,
     dshpc.external_enforce_local_resources = TRUE))
-  withr::local_envvar(DSHPC_SLURM_PARTITION = "must-not-inherit")
+  withr::local_envvar(c(DSHPC_SLURM_PARTITION = "must-not-inherit",
+    DSHPC_UNITS_FILE = "/must-not-inherit/units.yml"))
   expect_identical(dsHPC:::.dshpc_settings()$max_parallel_steps, 4L)
   expect_false(dsHPC:::.dshpc_settings()$external_enforce_local_resources)
   expect_identical(dsHPC:::.dshpc_settings()$slurm_partition, "")
+  expect_error(dsHPC:::.dshpc_units_file(), "not configured")
   expect_match(dsHPC:::.dshpc_config_identity(), "^[0-9a-f]{64}$")
 })
 
@@ -33,8 +35,11 @@ test_that("ambiguous and unbounded options fail before use", {
     expect_error(parse(name, Inf), "finite")
   expect_identical(parse("queue_visibility", "scoped"), "scoped")
   expect_error(parse("queue_visibility", "private"), "shared or scoped")
+  expect_error(parse("container_network", ""), "none or host")
+  expect_error(parse("container_pull", "unbounded"), "missing or always or never")
+  expect_error(parse("backend_request_optional_gpus", "typo"), "auto or always or never")
   path <- tempfile(fileext = ".yml")
-  on.exit(unlink(path))
+  on.exit(unlink(path), add = TRUE)
   yaml::write_yaml(list(schema_version = 1L, misspelt_option = TRUE), path)
   withr::local_options(dshpc.config_file = path)
   expect_error(dsHPC:::.dshpc_load_config(), "Unknown operator")
@@ -49,7 +54,7 @@ test_that("disabled autostart does not launch and explicit worker needs a file",
 
 test_that("worker registration records and enforces the operator identity", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
   path <- file.path(home, "config.yml")
   yaml::write_yaml(list(schema_version = 1L, home = home,
     runtime_revision = strrep("d", 64), worker_autostart = FALSE), path)
@@ -67,7 +72,7 @@ test_that("worker registration records and enforces the operator identity", {
 
 test_that("artifact budgets reject excessive content and unsafe trees", {
   home <- setup_test_home()
-  on.exit(cleanup_test_home(home))
+  on.exit(cleanup_test_home(home), add = TRUE)
   withr::local_options(list(dshpc.home = home, dshpc.max_input_bytes = 16,
     dshpc.max_output_bytes = 16, dshpc.max_artifact_files = 4L))
   data <- file.path(home, "data")

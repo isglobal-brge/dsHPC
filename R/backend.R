@@ -248,7 +248,7 @@
                 available = FALSE, gpus = NA_integer_,
                 gpu_memory_mb = NA_integer_))
   }
-  out <- tryCatch(system2(cmd$command, cmd$args, stdout = TRUE, stderr = TRUE),
+  out <- tryCatch(.dshpc_system2(cmd$command, cmd$args, stdout = TRUE, stderr = TRUE),
     error = function(e) structure(character(0), status = 127L,
                                   condition = conditionMessage(e)))
   status <- attr(out, "status") %||% 0L
@@ -271,7 +271,7 @@
   if (nzchar(settings$slurm_partition %||% "")) {
     args <- c("-p", settings$slurm_partition, args)
   }
-  out <- tryCatch(system2(sinfo, args, stdout = TRUE, stderr = FALSE),
+  out <- tryCatch(.dshpc_system2(sinfo, args, stdout = TRUE, stderr = FALSE),
     error = function(e) structure(character(0), status = 127L))
   status <- attr(out, "status") %||% 0L
   if (!identical(as.integer(status), 0L)) {
@@ -450,12 +450,18 @@
       cfg <- prepared$runner_config
       cfg$args_template <- container$args_template
       mapped$args <- .build_runner_args(cfg, prepared$step,
-        prepared$step_dir, prepared$input_dir)
+        prepared$step_dir, prepared$input_dir,
+        request_file = prepared$request_file, runner_dir = prepared$runner_dir)
     }
   }
   mapped$command <- .backend_map_text(mapped$command, "local_to_backend", settings)
   mapped$args <- .backend_map_text(mapped$args, "local_to_backend", settings)
   mapped$env_vars <- .backend_map_text(prepared$env_vars, "local_to_backend", settings)
+  mapped$input_dir <- .backend_map_path(prepared$input_dir, "local_to_backend", settings)
+  mapped$request_dir <- .backend_map_path(prepared$request_dir, "local_to_backend", settings)
+  mapped$request_file <- .backend_map_path(prepared$request_file, "local_to_backend", settings)
+  mapped$local_input_dir <- prepared$input_dir
+  mapped$local_request_dir <- prepared$request_dir
   mapped$output_dir <- .backend_map_path(prepared$output_dir, "local_to_backend", settings)
   mapped$step_dir <- .backend_map_path(prepared$step_dir, "local_to_backend", settings)
   mapped$script_path <- .backend_map_path(prepared$script_path, "local_to_backend", settings)
@@ -497,6 +503,8 @@
 
   if (is.null(prepared))
     prepared <- .prepare_artifact_command(db, job_id, step_index, step, step_dir, input_dir)
+  prepared <- .dshpc_prepare_delegated_step(db, job_id, step_index,
+    step_dir, input_dir, prepared, settings)
   local_script <- file.path(step_dir, "run_step.sh")
   prepared$script_path <- local_script
   backend_prepared <- .backend_map_prepared(prepared, settings)
@@ -612,8 +620,8 @@
   args <- c("--parsable",
     "--export=NONE",
     paste0("--job-name=", job_name),
-    paste0("--output=", file.path(prepared$step_dir, "stdout.log")),
-    paste0("--error=", file.path(prepared$step_dir, "stderr.log")),
+    "--output=/dev/null",
+    "--error=/dev/null",
     paste0("--chdir=", prepared$step_dir),
     paste0("--cpus-per-task=", max(1L, as.integer(profile$cpu_slots %||% 1L))),
     paste0("--mem=", max(1L, as.integer(profile$memory_mb %||% 1L))))
@@ -637,17 +645,15 @@
 
   stderr_path <- tempfile("dshpc_sbatch_stderr_")
   on.exit(unlink(stderr_path, force = TRUE), add = TRUE)
-  out <- tryCatch(suppressWarnings(system2(sbatch, args, stdout = TRUE,
+  out <- tryCatch(suppressWarnings(.dshpc_system2(sbatch, args, stdout = TRUE,
     stderr = stderr_path)),
-    error = function(e) stop("sbatch failed: ", conditionMessage(e), call. = FALSE))
+    error = function(e) stop("sbatch failed: ", "control command failed", call. = FALSE))
   status <- attr(out, "status")
   stderr <- if (file.exists(stderr_path)) {
     tryCatch(readLines(stderr_path, warn = FALSE), error = function(e) character(0))
   } else character(0)
   if (!is.null(status) && !identical(as.integer(status), 0L)) {
-    detail <- paste(c(out, stderr), collapse = "\n")
-    stop("sbatch failed", if (nzchar(detail)) paste0(": ", detail) else ".",
-      call. = FALSE)
+    stop("sbatch control command failed (status ", status, ").", call. = FALSE)
   }
   lines <- trimws(out[nzchar(trimws(out))])
   if (length(lines) != 1L ||
@@ -693,17 +699,15 @@
     DSHPC_BACKEND_GPU_SOURCE = as.character(gpu_request$backend_gpu_source %||% "unknown"))
   stderr_path <- tempfile("dshpc_external_submit_stderr_")
   on.exit(unlink(stderr_path, force = TRUE), add = TRUE)
-  out <- tryCatch(suppressWarnings(system2(submit$command, submit$args,
+  out <- tryCatch(suppressWarnings(.dshpc_system2(submit$command, submit$args,
     stdout = TRUE, stderr = stderr_path, env = .backend_env(env))), error = function(e)
-      stop("External submit failed: ", conditionMessage(e), call. = FALSE))
+      stop("External submit failed: ", "control command failed", call. = FALSE))
   status <- attr(out, "status")
   stderr <- if (file.exists(stderr_path)) {
     tryCatch(readLines(stderr_path, warn = FALSE), error = function(e) character(0))
   } else character(0)
   if (!is.null(status) && !identical(as.integer(status), 0L)) {
-    detail <- paste(c(out, stderr), collapse = "\n")
-    stop("External submit failed", if (nzchar(detail)) paste0(": ", detail) else ".",
-      call. = FALSE)
+    stop("External submit control command failed (status ", status, ").", call. = FALSE)
   }
   if (length(out) != 1L || !.backend_valid_external_id(out[1]))
     stop("External submit did not return a valid job id.", call. = FALSE)
@@ -765,24 +769,31 @@
          "dshpc.kubernetes_image.", call. = FALSE)
   }
 
-  script <- file.path(step_dir, "run_step.sh")
-  .backend_write_step_script(script,
-    .backend_kubernetes_script_prepared(prepared), settings)
-
   job_name <- .backend_kubernetes_job_name(job_id, step_index)
   manifest <- .backend_kubernetes_job_manifest(job_name, job_id, step_index,
     step, prepared, image, contract, settings)
+  if (identical(settings$container_network %||% "none", "none")) {
+    if (!isTRUE(settings$kubernetes_network_policy_enforced))
+      stop("Kubernetes network isolation requires operator confirmation that the CNI enforces NetworkPolicy.", call. = FALSE)
+    policy <- .backend_kubernetes_network_policy(job_name, job_id, step_index)
+    applied <- .dshpc_system2(contract$kubectl,
+      .backend_kubectl_args(settings, c("apply", "-f", "-", "-o", "name")),
+      input = jsonlite::toJSON(policy, auto_unbox = TRUE, null = "null"),
+      stdout = TRUE, stderr = TRUE)
+    if (!identical(as.integer(attr(applied, "status") %||% 0L), 0L))
+      stop("Kubernetes NetworkPolicy admission failed; runner was not submitted.", call. = FALSE)
+  }
   manifest_json <- jsonlite::toJSON(manifest, auto_unbox = TRUE,
     null = "null", pretty = TRUE)
 
-  out <- tryCatch(system2(contract$kubectl,
+  out <- tryCatch(.dshpc_system2(contract$kubectl,
     .backend_kubectl_args(settings, c("apply", "-f", "-", "-o", "name")),
     input = manifest_json, stdout = TRUE, stderr = TRUE),
     error = function(e) stop("kubectl apply failed: ",
-      conditionMessage(e), call. = FALSE))
+      "control command failed", call. = FALSE))
   status <- attr(out, "status")
   if (!is.null(status) && !identical(as.integer(status), 0L)) {
-    stop("kubectl apply failed: ", paste(out, collapse = "\n"), call. = FALSE)
+    stop("kubectl apply control command failed.", call. = FALSE)
   }
   .backend_parse_kubernetes_apply(out, job_name)
 }
@@ -822,30 +833,51 @@
   profile <- .scheduler_runner_profile(step$runner, settings)
   gpu_request <- .backend_gpu_request(profile, settings)
 
+  mounts <- .backend_job_mounts(prepared, settings)
+  backend_home <- .backend_map_path(.dshpc_home(must_exist = FALSE), "local_to_backend", settings)
+  volume_mounts <- lapply(seq_len(nrow(mounts)), function(i) {
+    source <- mounts$source[[i]]
+    if (!startsWith(source, paste0(backend_home, "/")))
+      stop("Kubernetes input/output must lie under the configured job PVC root.", call. = FALSE)
+    list(name = "job-artifacts", mountPath = mounts$target[[i]],
+      subPath = substring(source, nchar(backend_home) + 2L),
+      readOnly = mounts$read_only[[i]])
+  })
+  volume_mounts <- c(volume_mounts, list(list(name = "scratch", mountPath = "/tmp")))
+  prepared <- .backend_container_environment(prepared)
   container <- list(
-    name = "runner",
-    image = image,
+    name = "runner", image = image,
     imagePullPolicy = contract$image_pull_policy,
-    workingDir = prepared$step_dir,
-    command = as.list(c("/bin/sh", "-lc")),
-    args = list(paste(shQuote(prepared$script_path),
-      "> stdout.log 2> stderr.log")),
+    workingDir = prepared$output_dir,
+    # Fixed supervisor text never interpolates runner arguments or parameters.
+    # The payload is passed as separate positional argv, with streams discarded.
+    command = list("/bin/sh", "-c"),
+    args = c(list('exec "$@" >/dev/null 2>&1', "dshpc-runner", prepared$command),
+      as.list(prepared$args)),
     env = .backend_kubernetes_env(prepared$env_vars),
     resources = .backend_kubernetes_resources(profile, gpu_request),
-    volumeMounts = list(list(name = "dshpc-home",
-      mountPath = contract$mount_path)))
+    securityContext = list(allowPrivilegeEscalation = FALSE,
+      readOnlyRootFilesystem = TRUE, capabilities = list(drop = list("ALL"))),
+    volumeMounts = volume_mounts)
   if (!nzchar(container$imagePullPolicy)) container$imagePullPolicy <- NULL
-
   pod_spec <- list(
-    restartPolicy = "Never",
+    restartPolicy = "Never", automountServiceAccountToken = FALSE,
+    enableServiceLinks = FALSE,
+    securityContext = list(runAsNonRoot = TRUE,
+      runAsUser = settings$kubernetes_run_as_user %||% 65532L,
+      runAsGroup = settings$kubernetes_run_as_group %||% 65532L,
+      fsGroup = settings$kubernetes_run_as_group %||% 65532L,
+      seccompProfile = list(type = "RuntimeDefault")),
     containers = list(container),
-    volumes = list(list(name = "dshpc-home",
-      persistentVolumeClaim = list(claimName = contract$pvc))))
+    volumes = list(list(name = "job-artifacts",
+      persistentVolumeClaim = list(claimName = contract$pvc)),
+      list(name = "scratch", emptyDir = list(medium = "Memory", sizeLimit = "64Mi"))))
   if (nzchar(contract$service_account)) {
     pod_spec$serviceAccountName <- contract$service_account
   }
 
   spec <- list(
+    activeDeadlineSeconds = as.integer(settings$default_timeout_secs %||% 86400L),
     backoffLimit = contract$backoff_limit,
     template = list(
       metadata = list(labels = labels, annotations = annotations),
@@ -861,6 +893,13 @@
     metadata = list(name = job_name, labels = labels,
       annotations = annotations),
     spec = spec))
+}
+
+.backend_kubernetes_network_policy <- function(job_name, job_id, step_index) {
+  list(apiVersion = "networking.k8s.io/v1", kind = "NetworkPolicy",
+    metadata = list(name = paste0(job_name, "-deny-network")),
+    spec = list(podSelector = list(matchLabels = .backend_kubernetes_labels(job_id, step_index)),
+      policyTypes = list("Ingress", "Egress"), ingress = list(), egress = list()))
 }
 
 #' @keywords internal
@@ -978,7 +1017,7 @@
                                   settings = .dshpc_settings()) {
   squeue <- .backend_resolve_cmd(settings$slurm_squeue, "squeue")
   if (nzchar(squeue)) {
-    out <- tryCatch(system2(squeue, c("-h", "-j", external_id, "-o", "%T"),
+    out <- tryCatch(.dshpc_system2(squeue, c("-h", "-j", external_id, "-o", "%T"),
       stdout = TRUE, stderr = FALSE), error = function(e) character(0))
     out <- trimws(out[nzchar(trimws(out))])
     if (length(out) > 0) {
@@ -990,7 +1029,7 @@
 
   sacct <- .backend_resolve_cmd(settings$slurm_sacct, "sacct")
   if (nzchar(sacct)) {
-    out <- tryCatch(system2(sacct,
+    out <- tryCatch(.dshpc_system2(sacct,
       c("-n", "-P", "-j", external_id, "--format=State,ExitCode", "-X"),
       stdout = TRUE, stderr = FALSE), error = function(e) character(0))
     parsed <- .backend_parse_slurm_sacct(out)
@@ -1039,7 +1078,7 @@
       exit_code = NA_integer_, reason = "kubectl_not_found"))
   }
 
-  out <- tryCatch(suppressWarnings(system2(contract$kubectl,
+  out <- tryCatch(suppressWarnings(.dshpc_system2(contract$kubectl,
     .backend_kubectl_args(settings, c("get", "job", external_id, "-o", "json")),
     stdout = TRUE, stderr = TRUE)), error = function(e)
       structure(paste("STATUS_ERROR", conditionMessage(e)), status = 127L))
@@ -1048,7 +1087,7 @@
     local <- .backend_status_from_exit_file(step_dir, "LOCAL_EXIT_FILE")
     if (!is.null(local)) return(local)
     return(list(state = "running", external_state = "STATUS_UNKNOWN",
-      exit_code = NA_integer_, reason = paste(out, collapse = "\n")))
+      exit_code = NA_integer_, reason = "control_command_failed"))
   }
 
   parsed <- tryCatch(jsonlite::fromJSON(paste(out, collapse = "\n"),
@@ -1131,7 +1170,7 @@
     DSHPC_LOCAL_STEP_DIR = step_dir)
   stderr_path <- tempfile("dshpc_external_status_stderr_")
   on.exit(unlink(stderr_path, force = TRUE), add = TRUE)
-  out <- tryCatch(suppressWarnings(system2(status$command,
+  out <- tryCatch(suppressWarnings(.dshpc_system2(status$command,
     c(status$args, external_id), stdout = TRUE, stderr = stderr_path,
     env = .backend_env(env))), error = function(e)
       structure(paste("STATUS_ERROR", conditionMessage(e)), status = 127L))
@@ -1141,7 +1180,7 @@
       tryCatch(readLines(stderr_path, warn = FALSE), error = function(e) character(0))
     } else character(0)
     return(list(state = "running", external_state = "STATUS_UNKNOWN",
-      exit_code = NA_integer_, reason = paste(c(out, stderr), collapse = "\n")))
+      exit_code = NA_integer_, reason = "control_command_failed"))
   }
   if (length(out) != 1L ||
       !isTRUE(grepl(paste0("^(SUCCEEDED|SUCCESS|COMPLETED|DONE|PENDING|RUNNING|",
@@ -1197,7 +1236,7 @@
 .backend_cancel_command <- function(command, args, env = character(0)) {
   if (is.null(command) || length(command) != 1L || is.na(command) ||
       !nzchar(command)) return(FALSE)
-  out <- tryCatch(suppressWarnings(system2(command, args,
+  out <- tryCatch(suppressWarnings(.dshpc_system2(command, args,
     stdout = TRUE, stderr = TRUE, env = env)), error = function(e) NULL)
   if (is.null(out)) return(FALSE)
   status <- attr(out, "status") %||% 0L
@@ -1246,7 +1285,7 @@
     "  printf '%s\\n' \"$1\" > exit_code.tmp",
     "  mv exit_code.tmp exit_code",
     "}",
-    command,
+    c("(", command, ") > /dev/null 2>&1"),
     "status=$?",
     "write_exit_code \"$status\"",
     "exit \"$status\"")
@@ -1279,10 +1318,50 @@
 }
 
 #' @keywords internal
-.backend_container_mount <- function(settings = .dshpc_settings()) {
-  local_home <- .dshpc_home(must_exist = FALSE)
-  backend_home <- .backend_map_path(local_home, "local_to_backend", settings)
-  list(source = backend_home, target = backend_home)
+# Return admitted per-job paths only. No DB, registry, sibling job or supervisor
+# credential directory is ever mounted inside an artifact runner.
+.backend_job_mounts <- function(prepared, settings = .dshpc_settings()) {
+  output <- prepared$local_output_dir %||% prepared$output_dir
+  inputs <- unique(c(prepared$local_input_dir %||% prepared$input_dir,
+    prepared$local_request_dir %||% prepared$request_dir))
+  inputs <- inputs[!is.na(inputs) & nzchar(inputs)]
+  paths <- c(inputs, output)
+  if (!length(paths) || is.null(output)) stop("Per-job mounts are unavailable.", call. = FALSE)
+  job_id <- unname(prepared$env_vars["DSHPC_JOB_ID"])
+  if (length(job_id) != 1L || is.na(job_id)) job_id <- ""
+  if (!nzchar(job_id)) {
+    root <- paste0(.dshpc_home(must_exist = FALSE), "/artifacts/")
+    if (!startsWith(output, root)) stop("Mount is outside job artifacts.", call. = FALSE)
+    job_id <- strsplit(substring(output, nchar(root) + 1L), "/", fixed = TRUE)[[1L]][[1L]]
+  }
+  for (path in paths) {
+    if (!startsWith(path, "/") || grepl("[:,\\\r\n]", path))
+      stop("Mount path is not a safe absolute path.", call. = FALSE)
+    .dshpc_validate_job_artifact_path(path, job_id, check_tree = TRUE)
+  }
+  if (any(vapply(inputs, function(path)
+      identical(path, output) || startsWith(output, paste0(path, "/")) ||
+      startsWith(path, paste0(output, "/")), logical(1))))
+    stop("Input mounts must not overlap writable output.", call. = FALSE)
+  paths <- unique(paths)
+  mapped <- .backend_map_path(paths, "local_to_backend", settings)
+  data.frame(source = mapped, target = mapped, read_only = paths != output,
+    stringsAsFactors = FALSE)
+}
+
+.backend_container_environment <- function(prepared) {
+  out <- prepared
+  # Scratch is ephemeral and scoped to this container. Persisted output is the
+  # only writable data-node mount; inherited HOME never reveals controller data.
+  for (nm in intersect(names(out$env_vars), c("HOME", "TMPDIR", "TMP", "TEMP")))
+    out$env_vars[[nm]] <- "/tmp"
+  out
+}
+
+.backend_container_extra <- function(extra, runtime) {
+  extra <- as.character(extra %||% character())
+  if (length(extra)) stop("Container extra_args are disabled; use typed resource/network settings.", call. = FALSE)
+  extra
 }
 
 #' @keywords internal
@@ -1321,46 +1400,65 @@
 #' @keywords internal
 .backend_docker_like_command <- function(runtime, container, prepared,
                                          settings = .dshpc_settings()) {
-  mount <- .backend_container_mount(settings)
-  workdir <- container$workdir %||% prepared$step_dir
+  mounts <- .backend_job_mounts(prepared, settings)
+  workdir <- container$workdir %||% prepared$output_dir
   network <- as.character(settings$container_network %||% "none")[1]
   pull <- tolower(as.character(container$pull %||% "missing")[1])
-  extra <- as.character(container$extra_args %||% character(0))
-  extra <- extra[nzchar(extra)]
-  env_args <- .backend_container_env_args(prepared, "--env")
-  user_args <- character(0)
+  extra <- .backend_container_extra(container$extra_args, runtime$name)
+  prepared <- .backend_container_environment(prepared)
+  env_args <- unlist(lapply(names(prepared$env_vars), function(nm)
+    c("--env", paste0(nm, "=", prepared$env_vars[[nm]]))), use.names = FALSE)
+  ids <- list(uid = 65532L, gid = 65532L)
   if (isTRUE(settings$container_run_as_current_user)) {
     ids <- .backend_current_uid_gid()
-    if (!is.null(ids)) user_args <- c("--user", paste(ids$uid, ids$gid, sep = ":"))
+    if (is.null(ids) || ids$uid <= 0L)
+      stop("Container execution requires a non-root controller UID.", call. = FALSE)
   }
-  run_args <- c("run", "--rm", "$gpu_args")
+  user_args <- c("--user", paste(ids$uid, ids$gid, sep = ":"))
+  run_args <- c("run", "--rm", "--read-only", "--cap-drop=ALL",
+    "--security-opt=no-new-privileges", "--pids-limit", "256", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m", "$gpu_args")
   if (nzchar(network)) run_args <- c(run_args, "--network", network)
   run_args <- c(run_args, user_args, extra,
-    "-v", paste0(mount$source, ":", mount$target),
+    unlist(lapply(seq_len(nrow(mounts)), function(i) c("-v", paste0(
+      mounts$source[[i]], ":", mounts$target[[i]], if (mounts$read_only[[i]]) ":ro" else ":rw"))), use.names = FALSE),
     "-w", workdir,
     env_args,
     container$image,
     prepared$command,
     prepared$args)
   pull_lines <- character(0)
+  deadline <- .dshpc_parse_option("backend_pull_timeout_secs", settings$backend_pull_timeout_secs %||% 120)
+  timeout_bin <- Sys.which("timeout")
+  if (pull != "never" && !nzchar(timeout_bin))
+    stop("Bounded container image acquisition requires timeout(1).", call. = FALSE)
+  bounded <- paste(shQuote(timeout_bin), "--kill-after=5", shQuote(as.character(deadline)), shQuote(runtime$command))
   if (identical(pull, "always")) {
-    pull_lines <- paste(shQuote(runtime$command), "pull", shQuote(container$image))
+    pull_lines <- paste(bounded, "pull", shQuote(container$image), "|| exit $?")
   } else if (identical(pull, "missing")) {
-    pull_lines <- paste0("if ! ", shQuote(runtime$command), " image inspect ",
+    pull_lines <- paste0("if ! ", bounded, " image inspect ",
       shQuote(container$image), " >/dev/null 2>&1; then ",
-      shQuote(runtime$command), " pull ", shQuote(container$image), "; fi")
+      bounded, " pull ", shQuote(container$image), " || exit $?; fi")
   }
-  paste(c(pull_lines, .backend_container_gpu_lines(runtime$name),
-    .backend_shell_join(c(runtime$command, run_args), raw = "$gpu_args")),
-    collapse = "\n")
+  if (!nzchar(timeout_bin)) stop("Container execution requires timeout(1).", call. = FALSE)
+  run_deadline <- min(settings$default_timeout_secs %||% 86400,
+    prepared$runner_config$timeout_secs %||% 86400)
+  name <- paste0("dshpc-", substr(digest::digest(prepared$output_dir, algo = "sha256"), 1L, 24L))
+  run_args <- append(run_args, c("--name", name, "--stop-timeout", "2"), after = 2L)
+  cleanup <- paste(shQuote(timeout_bin), "--kill-after=2",
+    shQuote(as.character(settings$backend_command_timeout_secs %||% 10)),
+    shQuote(runtime$command), "rm --force", shQuote(name), ">/dev/null 2>&1 || true")
+  paste(c(pull_lines, paste0("cleanup_container() { ", cleanup, "; }"),
+    "trap cleanup_container EXIT", .backend_container_gpu_lines(runtime$name),
+    .backend_shell_join(c(timeout_bin, "--kill-after=5", as.character(run_deadline),
+      runtime$command, run_args), raw = "$gpu_args")), collapse = "\n")
 }
 
 #' @keywords internal
 .backend_current_uid_gid <- function() {
   id <- Sys.which("id")
   if (!nzchar(id)) return(NULL)
-  uid <- suppressWarnings(as.integer(system2(id, "-u", stdout = TRUE, stderr = FALSE)[1]))
-  gid <- suppressWarnings(as.integer(system2(id, "-g", stdout = TRUE, stderr = FALSE)[1]))
+  uid <- suppressWarnings(as.integer(.dshpc_system2(id, "-u", stdout = TRUE, stderr = FALSE)[1]))
+  gid <- suppressWarnings(as.integer(.dshpc_system2(id, "-g", stdout = TRUE, stderr = FALSE)[1]))
   if (!is.finite(uid) || !is.finite(gid)) return(NULL)
   list(uid = uid, gid = gid)
 }
@@ -1368,18 +1466,17 @@
 #' @keywords internal
 .backend_apptainer_command <- function(runtime, container, prepared,
                                        settings = .dshpc_settings()) {
-  mount <- .backend_container_mount(settings)
-  workdir <- container$workdir %||% prepared$step_dir
-  extra <- as.character(container$extra_args %||% character(0))
-  extra <- extra[nzchar(extra)]
+  mounts <- .backend_job_mounts(prepared, settings)
+  workdir <- container$workdir %||% prepared$output_dir
+  extra <- .backend_container_extra(container$extra_args, runtime$name)
   isolated <- identical(as.character(settings$container_network %||% "none")[1],
                         "none")
   if (isolated && any(grepl("^--net($|=|work|ns-path)|^-n($|=)", extra))) {
     stop("container_network='none' cannot be overridden by Apptainer/Singularity network arguments.",
          call. = FALSE)
   }
-  isolation_args <- if (isolated) c("--containall", "--net", "--network", "none")
-                    else character(0)
+  isolation_args <- c("--containall", if (isolated) c("--net", "--network", "none"))
+  prepared <- .backend_container_environment(prepared)
   payload <- c(prepared$command, prepared$args)
   if (isolated) {
     # --containall cleans the environment. Pass admitted values as literal env
@@ -1393,11 +1490,19 @@
       "/usr/bin/env", assignments, payload)
   }
   exec_args <- c("exec", "$gpu_args", extra, isolation_args,
-    "--bind", paste0(mount$source, ":", mount$target),
+    "--no-home", "--no-mount", "hostfs,cwd,bind-paths", "--cleanenv",
+    "--no-eval", "--no-privs", "--drop-caps", "ALL",
+    unlist(lapply(seq_len(nrow(mounts)), function(i) c("--bind", paste0(
+      mounts$source[[i]], ":", mounts$target[[i]], if (mounts$read_only[[i]]) ":ro" else ":rw"))), use.names = FALSE),
     "--pwd", workdir,
     container$image,
     payload)
-  command <- .backend_shell_join(c(runtime$command, exec_args),
+  timeout_bin <- Sys.which("timeout")
+  if (!nzchar(timeout_bin)) stop("Container execution requires timeout(1).", call. = FALSE)
+  run_deadline <- min(settings$default_timeout_secs %||% 86400,
+    prepared$runner_config$timeout_secs %||% 86400)
+  command <- .backend_shell_join(c(timeout_bin, "--kill-after=5",
+    as.character(run_deadline), runtime$command, exec_args),
     raw = c("$gpu_args", if (isolated) '"$dshpc_host_netns"'))
   lines <- c(.backend_container_gpu_lines(runtime$name), command)
   if (isolated) {

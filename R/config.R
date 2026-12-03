@@ -37,13 +37,15 @@
       "slurm_partition", "slurm_account", "slurm_qos", "slurm_time", "kubernetes_kubectl",
       "kubernetes_context", "kubernetes_namespace", "kubernetes_service_account", "kubernetes_image",
       "kubernetes_image_pull_policy", "kubernetes_pvc", "kubernetes_mount_path", "container_runtime",
-      "container_pull", "container_network", "backend_request_optional_gpus", "admin_key",
-      "admin_key_file", "sqlite_host_id", "sqlite_filesystem", "units_file", "delegation_config_file", "delegation_policy_file",
-      "delegation_python", "delegation_mode", "confidential_verifier", "result_verification_key"))
+      "admin_key",
+      "admin_key_file", "sqlite_host_id", "sqlite_filesystem", "units_file", "delegation_policy_file",
+      "delegation_python"))
   out <- unlist(lapply(names(groups), function(type)
     stats::setNames(rep(type, length(groups[[type]])), groups[[type]])))
   c(out, worker_autostart = "autostart", scheduler = "scheduler",
-    executor_backend = "backend", queue_visibility = "visibility", mode = "mode")
+    executor_backend = "backend", queue_visibility = "visibility", mode = "mode",
+    container_network = "network", container_pull = "pull",
+    backend_request_optional_gpus = "gpu_policy")
 }
 
 .dshpc_parse_option <- function(name, value, default = NULL) {
@@ -92,7 +94,9 @@
   if (!is.character(value) || !scalar(value) || grepl("[\r\n]", value)) fail("a single string")
   choices <- switch(type, scheduler = c("adaptive", "fifo"),
     backend = c("embedded", "local", "processx", "slurm", "kubernetes", "external"),
-    visibility = c("shared", "scoped"), mode = c("development", "production"), NULL)
+    visibility = c("shared", "scoped"), mode = c("development", "production"),
+    network = c("none", "host"), pull = c("missing", "always", "never"),
+    gpu_policy = c("auto", "always", "never"), NULL)
   if (!is.null(choices) && !value %in% choices) fail(paste(choices, collapse = " or "))
   value
 }
