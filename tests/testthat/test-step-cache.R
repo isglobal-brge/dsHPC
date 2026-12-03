@@ -153,10 +153,9 @@ test_that("step cache includes runner registry definition in the hash", {
   runner_file <- file.path(home, "runners", "hash_runner.yml")
   writeLines(c(
     "name: hash_runner",
-    "command: /bin/sh",
+    "command: /bin/echo",
     "args_template:",
-    "  - -c",
-    "  - echo one > {output_dir}/x.txt"
+    "  - one"
   ), runner_file)
 
   step <- list(type = "run", plane = "artifact", runner = "hash_runner",
@@ -165,10 +164,9 @@ test_that("step cache includes runner registry definition in the hash", {
 
   writeLines(c(
     "name: hash_runner",
-    "command: /bin/sh",
+    "command: /bin/echo",
     "args_template:",
-    "  - -c",
-    "  - echo two > {output_dir}/x.txt"
+    "  - two"
   ), runner_file)
   hash_two <- dsHPC:::.step_cache_hash(step, NULL)
 
@@ -273,6 +271,7 @@ test_that("step cache does not reuse running steps or missing cached outputs", {
   expect_null(dsHPC:::.step_cache_find(db, step_hash))
 
   dsHPC:::.store_create_job(db, "job_missing_source", "user_a", spec, 1L)
+  missing_dir <- dsHPC:::.ensure_step_dir("job_missing_source", 1L)
   dsHPC:::.store_update_step(db, "job_missing_source", 1L, state = "done",
     output_ref = file.path("artifacts", "job_missing_source", "step_001",
                            "output"),
@@ -281,6 +280,7 @@ test_that("step cache does not reuse running steps or missing cached outputs", {
     step_index = 1L,
     finished_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"))
 
+  unlink(missing_dir, recursive = TRUE)
   expect_null(dsHPC:::.step_cache_find(db, step_hash))
 })
 

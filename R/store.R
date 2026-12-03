@@ -172,6 +172,13 @@
 .store_update_step <- function(db, job_id, step_index, ...) {
   updates <- list(...)
   if (length(updates) == 0) return(invisible(TRUE))
+  if (identical(updates$state, "done") &&
+      is.character(updates$output_ref) && length(updates$output_ref) == 1L &&
+      !is.na(updates$output_ref) && nzchar(updates$output_ref)) {
+    output <- .dshpc_resolve_job_artifact_ref(updates$output_ref, job_id,
+      check_tree = TRUE)
+    updates$output_sha256 <- .dshpc_content_manifest(output)$sha256
+  }
   set_clauses <- paste0(names(updates), " = ?")
   sql <- paste0("UPDATE steps SET ", paste(set_clauses, collapse = ", "),
                 " WHERE job_id = ? AND step_index = ?")

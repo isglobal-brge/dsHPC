@@ -152,13 +152,14 @@ get_job_output_ref <- function(job_id_or_symbol, output_name,
          "'. Access denied.", call. = FALSE)
 
   out <- DBI::dbGetQuery(db,
-    "SELECT name, kind, path_or_ref, size_bytes FROM outputs
+    "SELECT name, kind, path_or_ref, size_bytes, content_sha256 FROM outputs
      WHERE job_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
     params = list(job_id, output_name))
   if (nrow(out) == 0)
     stop("Output '", output_name, "' not found for job ", job_id, ".",
          call. = FALSE)
   path <- out$path_or_ref[1]
+  .dshpc_verify_output(as.list(out[1, ]), job_id)
   path <- .dshpc_validate_job_artifact_path(path, job_id,
     check_tree = TRUE)
   list(job_id = job_id, name = out$name[1], kind = out$kind[1],

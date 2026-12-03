@@ -47,7 +47,7 @@ test_that("SQLite database is created with correct schema", {
   expect_true("idx_tracking_outputs_source" %in%
     tracking_output_indexes$name)
   expect_identical(as.integer(DBI::dbGetQuery(
-    db, "PRAGMA user_version")[[1L]]), 3L)
+    db, "PRAGMA user_version")[[1L]]), 4L)
 })
 
 test_that("a newer database schema fails closed", {
@@ -56,7 +56,7 @@ test_that("a newer database schema fails closed", {
   on.exit(cleanup_test_home(home))
 
   future <- DBI::dbConnect(RSQLite::SQLite(), file.path(home, "dshpc.sqlite"))
-  DBI::dbExecute(future, "PRAGMA user_version = 4")
+  DBI::dbExecute(future, "PRAGMA user_version = 5")
   DBI::dbDisconnect(future)
 
   expect_error(dsHPC:::.db_connect(), "schema is newer", fixed = TRUE)
@@ -145,7 +145,9 @@ test_that("v0.3.0 migration preserves attempts, capabilities and shared roots", 
   expect_equal(dsHPC:::.scheduler_job_gpu_devices(db, "job_old_dag", 2L), "0")
   expect_identical(DBI::dbGetQuery(db, "SELECT * FROM tracking_roots"),
     roots_before)
-  expect_identical(DBI::dbGetQuery(db, "SELECT * FROM outputs"), outputs_before)
+  migrated_outputs <- DBI::dbGetQuery(db, "SELECT * FROM outputs")
+  expect_identical(migrated_outputs[, names(outputs_before)], outputs_before)
+  expect_true(all(is.na(migrated_outputs$content_sha256)))
   dsHPC:::.db_close(db)
 
   # Opening the upgraded database again must not copy the progress counter

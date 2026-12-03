@@ -1,11 +1,12 @@
 # Module: SQLite Database
 # Source of truth. WAL mode. Expanded schema with outputs, checkpoints.
 
-.DSHPC_DB_SCHEMA_VERSION <- 3L
+.DSHPC_DB_SCHEMA_VERSION <- 4L
 
 #' @keywords internal
 .db_connect <- function() {
   home <- .dshpc_home()
+  .dshpc_assert_local_catalogue(home)
   db_path <- file.path(home, "dshpc.sqlite")
   old_umask <- Sys.umask("0007")
   on.exit(Sys.umask(old_umask), add = TRUE)
@@ -120,6 +121,7 @@
     worker_pid = "INTEGER",
     retry_count = "INTEGER NOT NULL DEFAULT 0",
     attempt_id = "TEXT",
+    output_sha256 = "TEXT",
     launch_owner_pid = "INTEGER",
     resource_json = "TEXT",
     external_backend = "TEXT",
@@ -146,7 +148,22 @@
     )")
 
   .db_ensure_columns(db, "outputs", list(
-    reuse_class = "TEXT NOT NULL DEFAULT 'internal_only'"))
+    reuse_class = "TEXT NOT NULL DEFAULT 'internal_only'",
+    content_sha256 = "TEXT",
+    manifest_json = "TEXT"))
+
+  # Requests and receipts belong to the controller, never a worker volume.
+  DBI::dbExecute(db, "CREATE TABLE IF NOT EXISTS delegation_contexts (
+    job_id TEXT NOT NULL, step_index INTEGER NOT NULL,
+    attempt_id TEXT NOT NULL, context_json TEXT NOT NULL,
+    policy_json TEXT NOT NULL, PRIMARY KEY(job_id, step_index))")
+  DBI::dbExecute(db, "CREATE TABLE IF NOT EXISTS delegation_acceptances (
+    receipt_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL,
+    step_index INTEGER NOT NULL, attempt_id TEXT NOT NULL,
+    accepted_at TEXT NOT NULL, UNIQUE(job_id, step_index, attempt_id))")
+  DBI::dbExecute(db, "CREATE TABLE IF NOT EXISTS admin_auth_rate (
+    scope TEXT PRIMARY KEY, window_start INTEGER NOT NULL,
+    attempts INTEGER NOT NULL)")
 
   # Analyst-visible tracking roots are deliberately separate from execution
   # jobs. A collection may fan out into many private jobs while contributing
@@ -393,6 +410,7 @@
                                  reuse_class = NULL) {
   path_or_ref <- .dshpc_validate_job_artifact_path(path_or_ref, job_id,
     check_tree = TRUE)
+  integrity <- .dshpc_content_manifest(path_or_ref)
   size_bytes <- .normalize_output_size_bytes(size_bytes)
   if (!is.logical(safe_for_client) || length(safe_for_client) != 1L ||
       is.na(safe_for_client)) {
@@ -411,9 +429,11 @@
   }
   DBI::dbExecute(db,
     "INSERT INTO outputs (job_id, step_index, name, kind, path_or_ref,
-                          size_bytes, safe_for_client, reuse_class, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                          size_bytes, safe_for_client, reuse_class, created_at,
+                          content_sha256, manifest_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     params = list(job_id, step_index, name, kind, path_or_ref,
       size_bytes, as.integer(safe_for_client), reuse_class,
-      format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")))
+      format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"),
+      integrity$sha256, integrity$json))
 }

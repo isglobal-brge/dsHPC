@@ -428,7 +428,7 @@ hpcTrackingStatusInternal <- function(tracking_id) {
                                      allow_completed = FALSE) {
   visibility <- .dshpc_queue_visibility()
   row <- DBI::dbGetQuery(db,
-    "SELECT j.job_id, tj.tracking_id
+    "SELECT j.job_id, tj.tracking_id, j.state
        FROM jobs j
       JOIN tracking_jobs tj ON tj.job_id = j.job_id AND tj.role = 'primary'
       JOIN tracking_roots tr ON tr.tracking_id = tj.tracking_id
@@ -441,7 +441,10 @@ hpcTrackingStatusInternal <- function(tracking_id) {
       ORDER BY j.submitted_at DESC LIMIT 1",
     params = list(spec_hash, label, as.integer(isTRUE(allow_completed)),
       visibility))
-  if (nrow(row) == 0L) NULL else as.list(row[1, , drop = FALSE])
+  if (nrow(row) == 0L) return(NULL)
+  if (row$state[1] %in% c("FINISHED", "PUBLISHED") &&
+      !.dshpc_verify_job_outputs(db, row$job_id[1])) return(NULL)
+  as.list(row[1, c("job_id", "tracking_id"), drop = FALSE])
 }
 
 #' @keywords internal
@@ -549,7 +552,7 @@ hpcTrackingStatusDS <- function(tracking_id) {
   explicit <- DBI::dbGetQuery(db,
     "SELECT t.name, t.kind, t.reuse_class, t.source_job_id,
             t.source_output_name, t.provider, t.provider_ref,
-            o.path_or_ref, o.safe_for_client
+            o.path_or_ref, o.safe_for_client, o.content_sha256
        FROM tracking_outputs t
        LEFT JOIN outputs o ON o.job_id = t.source_job_id
                           AND o.name = t.source_output_name
@@ -564,7 +567,7 @@ hpcTrackingStatusDS <- function(tracking_id) {
     direct <- DBI::dbGetQuery(db,
       "SELECT o.name, o.kind, o.reuse_class, o.job_id AS source_job_id,
               o.name AS source_output_name, tr.provider, NULL AS provider_ref,
-              o.path_or_ref, o.safe_for_client
+              o.path_or_ref, o.safe_for_client, o.content_sha256
          FROM tracking_jobs tj
          JOIN tracking_roots tr ON tr.tracking_id = tj.tracking_id
          JOIN outputs o ON o.job_id = tj.job_id
@@ -689,10 +692,11 @@ hpcTrackingPublishOutputInternal <- function(tracking_id, job_id_or_symbol,
       stop("Job output is not ready.", call. = FALSE)
     }
     output <- DBI::dbGetQuery(db,
-      "SELECT name, kind, safe_for_client FROM outputs
+      "SELECT name, kind, safe_for_client, path_or_ref, content_sha256 FROM outputs
         WHERE job_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
       params = list(job_id, output_name))
     if (nrow(output) != 1L) stop("Job output not found.", call. = FALSE)
+    .dshpc_verify_output(as.list(output[1, ]), job_id)
     kind <- output$kind[1]
     if (tolower(kind) %in% .TRACKING_FORBIDDEN_REUSE_KINDS) {
       stop("This output kind cannot be reused.", call. = FALSE)
@@ -914,6 +918,7 @@ hpcTrackingAssignOutputDS <- function(tracking_id, output_name) {
 #' @keywords internal
 .tracking_load_job_output <- function(entry, as_descriptor = FALSE) {
   job_id <- as.character(entry$source_job_id)
+  .dshpc_verify_output(entry, job_id)
   path <- .dshpc_validate_job_artifact_path(entry$path_or_ref, job_id,
     check_tree = TRUE)
   if (isTRUE(as_descriptor) && grepl("\\.parquet$", path,

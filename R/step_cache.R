@@ -45,7 +45,9 @@
     }
   }
   payload <- list(
-    version = 3L,
+    version = 4L,
+    operator_config_identity = .dshpc_config_identity(),
+    delegation_policy_identity = .dshpc_delegation_policy_identity(),
     input_hash = .step_cache_hash_path(input_dir),
     step = step_for_hash,
     runner_config_hash = runner_config_hash,
@@ -155,7 +157,8 @@
     if (is.na(ref) || !nzchar(ref)) next
     path <- tryCatch(.dshpc_resolve_job_artifact_ref(ref, rows$job_id[i],
       check_tree = TRUE), error = function(e) NULL)
-    if (!is.null(path)) return(as.list(rows[i, ]))
+    if (!is.null(path) && .dshpc_verify_job_outputs(db, rows$job_id[i],
+        rows$step_index[i])) return(as.list(rows[i, ]))
   }
   NULL
 }
@@ -276,6 +279,9 @@
     source_ref, cached_step$job_id, check_tree = TRUE),
     error = function(e) NULL)
   if (is.null(source_path)) return(FALSE)
+  if (!.dshpc_verify_job_outputs(db, cached_step$job_id,
+      cached_step$step_index)) return(FALSE)
+  source_integrity <- .dshpc_content_manifest(source_path)$sha256
   target_ref <- file.path("artifacts", job_id,
     sprintf("step_%03d", as.integer(step_index)), "output")
   target_path <- file.path(.dshpc_home(), target_ref)
@@ -313,6 +319,11 @@
   target_path <- tryCatch(.dshpc_validate_job_artifact_path(
     target_path, job_id, check_tree = TRUE), error = function(e) NULL)
   if (is.null(target_path)) return(FALSE)
+  if (!identical(.dshpc_content_manifest(target_path)$sha256,
+      source_integrity)) {
+    unlink(target_path, recursive = TRUE)
+    return(FALSE)
+  }
 
   if (nrow(source_outputs) > 0L) {
     for (i in seq_len(nrow(source_outputs))) {

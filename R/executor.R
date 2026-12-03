@@ -183,7 +183,7 @@
 
   # Only the closed count-summary schema crosses this generic boundary.
   safe_outputs <- DBI::dbGetQuery(db,
-    "SELECT name, kind, path_or_ref FROM outputs
+    "SELECT name, kind, path_or_ref, content_sha256 FROM outputs
      WHERE job_id = ?
        AND safe_for_client = 1
        AND kind = 'summary'",
@@ -192,6 +192,7 @@
   if (nrow(safe_outputs) > 0) {
     safe_result$summaries <- lapply(seq_len(nrow(safe_outputs)), function(i) {
       row <- safe_outputs[i, ]
+      .dshpc_verify_output(as.list(row), job_id)
       out <- list(name = row$name, kind = row$kind)
       path <- .dshpc_validate_job_artifact_path(row$path_or_ref, job_id,
         check_tree = TRUE)
@@ -320,8 +321,13 @@
   if (!is.null(step_spec$inputs)) {
     refs <- .normalize_step_input_refs(step_spec$inputs)
     refs <- refs[!is.na(vapply(refs, `[[`, integer(1), "step"))]
+    named_output <- any(vapply(refs, function(ref) !is.null(ref$output), logical(1)))
+    if (named_output && !is.null(step_dir)) {
+      return(.stage_step_inputs(db, job_id, refs, step_dir))
+    }
     if (length(refs) == 1L) {
-      path <- .step_output_path(db, job_id, refs[[1]]$step)
+      path <- .step_output_path(db, job_id, refs[[1]]$step,
+        output = refs[[1]]$output)
       if (!is.null(path)) return(path)
     }
     if (length(refs) > 1L && !is.null(step_dir)) {
@@ -367,13 +373,26 @@
 }
 
 #' @keywords internal
-.step_output_path <- function(db, job_id, step_index) {
+.step_output_path <- function(db, job_id, step_index, output = NULL) {
+  if (!is.null(output)) {
+    output <- .validate_identifier(output, "Upstream output")
+    row <- DBI::dbGetQuery(db,
+      "SELECT * FROM outputs WHERE job_id = ? AND step_index = ? AND name = ?
+        ORDER BY id DESC LIMIT 1",
+      params = list(job_id, as.integer(step_index), output))
+    if (nrow(row) != 1L) stop("Requested upstream output is unavailable.", call. = FALSE)
+    return(.dshpc_verify_output(as.list(row[1, ]), job_id))
+  }
   row <- DBI::dbGetQuery(db,
-    "SELECT output_ref FROM steps WHERE job_id = ? AND step_index = ?",
+    "SELECT output_ref, output_sha256 FROM steps WHERE job_id = ? AND step_index = ?",
     params = list(job_id, as.integer(step_index)))
   if (nrow(row) == 0 || is.na(row$output_ref[1])) return(NULL)
-  .dshpc_resolve_job_artifact_ref(row$output_ref[1], job_id,
+  path <- .dshpc_resolve_job_artifact_ref(row$output_ref[1], job_id,
     check_tree = TRUE)
+  if (is.na(row$output_sha256[1]) ||
+      !identical(.dshpc_content_manifest(path)$sha256, row$output_sha256[1]))
+    stop("Upstream output content integrity check failed.", call. = FALSE)
+  path
 }
 
 #' @keywords internal
@@ -389,7 +408,7 @@
   used_names <- character(0)
   for (i in seq_along(refs)) {
     ref <- refs[[i]]
-    source <- .step_output_path(db, job_id, ref$step)
+    source <- .step_output_path(db, job_id, ref$step, output = ref$output)
     if (is.null(source)) next
     name <- .sanitize_input_name(ref$name %||% paste0("input_", i))
     if (name %in% used_names) name <- paste0(name, "_", i)
@@ -402,6 +421,7 @@
     manifest[[name]] <- list(
       step = as.integer(ref$step),
       ref = ref$ref %||% NA_character_,
+      output = ref$output %||% NULL,
       source = source,
       path = target
     )
@@ -417,6 +437,7 @@
 #' @keywords internal
 .copy_input_tree <- function(source, target, target_root = NULL) {
   .dshpc_assert_symlink_free_tree(source)
+  .dshpc_assert_artifact_budget(source, "input")
   if (!is.null(target_root)) {
     .dshpc_validate_storage_target(target, target_root)
   }
