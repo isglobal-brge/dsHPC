@@ -173,7 +173,7 @@ dsHPC does not treat `.owner` as an authenticated principal. Standard Opal
 knows the principal and profile in its Java control plane, but Rock receives a
 technical connection and profile options rather than a verifiable analyst
 identity. Armadillo similarly uses its Spring principal for control-plane
-auditing/workspaces without injecting a verifiable principal or permission set
+auditing and workspaces without injecting a verifiable principal or permission set
 into arbitrary R package methods.
 
 Consequently, `mine` cannot be a package-level security boundary. Opal may

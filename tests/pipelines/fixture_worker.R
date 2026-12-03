@@ -1,6 +1,11 @@
 # Test harness only: bounded stand-in for the separately supervised site worker.
 args <- commandArgs(trailingOnly = TRUE)
-pkgload::load_all(args[[1L]], quiet = TRUE)
+if (file.exists(file.path(args[[1L]], "Meta", "package.rds"))) {
+  library(dsHPC, lib.loc = dirname(args[[1L]]))
+} else {
+  # pkgload maps system.file() to the source package's inst directory.
+  pkgload::load_all(dirname(args[[1L]]), quiet = TRUE)
+}
 options(readRDS(args[[2L]]))
 db <- dsHPC:::.db_connect()
 deadline <- Sys.time() + 30

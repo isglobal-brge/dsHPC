@@ -11,7 +11,8 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("pipeline", ROOT / "inst/runners/pipeline_runner.py")
+RESOURCES = Path(os.environ.get("DSHPC_TEST_RESOURCES", ROOT / "inst"))
+SPEC = importlib.util.spec_from_file_location("pipeline", RESOURCES / "runners/pipeline_runner.py")
 pipeline = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pipeline)
 
@@ -50,7 +51,7 @@ class AdapterTests(unittest.TestCase):
     def run_adapter(self, manifest, timeout=5):
         path = self.root / "manifest.json"
         path.write_text(json.dumps(manifest))
-        return subprocess.run([sys.executable, str(ROOT / "inst/runners/pipeline_runner.py"),
+        return subprocess.run([sys.executable, str(RESOURCES / "runners/pipeline_runner.py"),
                                "--manifest", str(path), "--request", str(self.request_path),
                                "--output", str(self.output)], capture_output=True, timeout=timeout)
 
@@ -110,7 +111,7 @@ class AdapterTests(unittest.TestCase):
         self.request_path.write_text(json.dumps(self.request))
         manifest_path = self.root / "manifest.json"
         manifest_path.write_text(json.dumps(self.manifest("nextflow")))
-        process = subprocess.Popen([sys.executable, str(ROOT / "inst/runners/pipeline_runner.py"),
+        process = subprocess.Popen([sys.executable, str(RESOURCES / "runners/pipeline_runner.py"),
             "--manifest", str(manifest_path), "--request", str(self.request_path),
             "--output", str(self.output)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
@@ -151,7 +152,7 @@ class AdapterTests(unittest.TestCase):
                 self.assertFalse(marker.exists())
 
     def test_map_manifest_and_argv_with_real_synthetic_application(self):
-        source = ROOT / "inst/examples/pipelines/dsPipelineExamples/inst/workflows/monai"
+        source = RESOURCES / "examples/pipelines/dsPipelineExamples/inst/workflows/monai"
         app = self.root / "app.py"
         shutil.copyfile(source / "app.py", app)
         application = json.loads((source / "app.json").read_text())

@@ -1,11 +1,22 @@
 # Synthetic identities for external-adapter tests only. Never production keys.
-setup_signed_test_policy <- function(home, mode = "trusted") {
+signed_test_python <- function() {
   python <- Sys.getenv("DSHPC_TEST_PYTHON", unset = "")
   if (!nzchar(python)) python <- unname(Sys.which("python3"))
-  if (!nzchar(python)) testthat::skip("Delegation tests require Python with cryptography")
-  ready <- processx::run(python, c("-c", "import cryptography"),
-    error_on_status = FALSE, timeout = 10)
-  if (ready$status != 0L) testthat::skip("Delegation tests require Python cryptography")
+  if (!nzchar(python)) testthat::skip("Signing tests require Python >= 3.9 with cryptography >= 41")
+  ready <- tryCatch(processx::run(python, c("-c", paste(
+    "import sys, cryptography;",
+    "from cryptography.hazmat.primitives.asymmetric import ed25519;",
+    "assert sys.version_info >= (3, 9);",
+    "assert int(cryptography.__version__.split('.')[0]) >= 41;",
+    "ed25519.Ed25519PrivateKey.generate()")),
+    error_on_status = FALSE, timeout = 10), error = function(e) NULL)
+  if (is.null(ready) || ready$status != 0L)
+    testthat::skip("Signing tests require Python >= 3.9 with cryptography >= 41")
+  python
+}
+
+setup_signed_test_policy <- function(home, mode = "trusted") {
+  python <- signed_test_python()
   directory <- file.path(home, "test-supervisor-identity")
   dir.create(directory, showWarnings = FALSE, mode = "0700")
   module <- system.file("delegation", package = "dsHPC")

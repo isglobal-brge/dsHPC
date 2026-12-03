@@ -13,16 +13,15 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "inst" / "delegation"))
-import dshpc_delegation as d
-
-
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--policy", required=True)
     parser.add_argument("--identities", required=True)
+    parser.add_argument("--module", required=True)
     args = parser.parse_args()
+    sys.path.insert(0, args.module)
+    import dshpc_delegation as d
     policy = d.read_json(args.policy)
     identities = Path(args.identities)
     controller_public = d.public(d.private_key(identities / "controller.pem"))
@@ -42,7 +41,7 @@ def main():
             bundle = step / ("sealed-" + context["attempt_id"])
             shutil.copytree(bundle, worker / "bundle")
             broker = d.Broker(policy["broker_directory"], policy)
-        child = subprocess.Popen([sys.executable, str(Path(__file__).with_name("emulation_worker.py"))],
+        child = subprocess.Popen([sys.executable, str(Path(__file__).with_name("emulation_worker.py")), args.module],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         try:

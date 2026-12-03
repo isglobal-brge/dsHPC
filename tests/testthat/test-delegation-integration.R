@@ -11,6 +11,7 @@ for (delegation_test_mode in c("trusted", "confidential")) local({
     status <- file.path(home, "test-status")
     writeLines(c("#!/bin/sh", "set -eu", paste("exec", shQuote(fixture$python),
       shQuote(file.path(scripts, "integration_submit.py")), "--policy", shQuote(fixture$policy_file),
+      "--module", shQuote(system.file("delegation", package = "dsHPC")),
       "--identities", shQuote(fixture$identity_dir))), submit)
     writeLines(c("#!/bin/sh", "echo SUCCEEDED 0"), status)
     Sys.chmod(c(submit, status), "0700")

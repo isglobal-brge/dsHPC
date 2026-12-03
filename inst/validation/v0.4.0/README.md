@@ -2,6 +2,7 @@
 
 Executed 2026-09-23 on macOS Sequoia 15.4.1, Darwin 24.4.0, arm64.
 R version 4.5.2 (2025-10-31), platform `aarch64-apple-darwin20`.
+Personal path prefixes in the archived check logs are normalized to repository-relative paths.
 
 Exact tested source commits:
 

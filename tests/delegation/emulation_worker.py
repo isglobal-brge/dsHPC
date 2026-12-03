@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "inst" / "delegation"))
+sys.path.insert(0, sys.argv[1])  # Resource directory supplied by the R test harness.
 import dshpc_delegation as d
 
 

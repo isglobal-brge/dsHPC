@@ -61,8 +61,7 @@ test_that("provenance snapshots use verified byte digests and exclude private me
 })
 
 test_that("the exported R API signs and verifies a terminal job without leaking parameters", {
-  python <- Sys.getenv("DSHPC_TEST_PYTHON", unset = "/workspace/dsimaging/venv-hpc/bin/python")
-  skip_if_not(file.exists(python), "Python cryptography environment unavailable")
+  python <- signed_test_python()
   home <- setup_test_home()
   withr::local_options(list(dshpc.home = home))
   on.exit(cleanup_test_home(home), add = TRUE)

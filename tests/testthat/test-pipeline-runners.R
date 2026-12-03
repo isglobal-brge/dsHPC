@@ -89,7 +89,8 @@ test_that("pipeline Python adapters exercise synthetic CLI and MAP manifests", {
   python <- unname(Sys.which("python3"))
   skip_if(!nzchar(python), "Python is required for optional pipeline fixtures")
   result <- processx::run(python, c("-B", test_path("..", "pipelines", "test_pipeline_adapter.py")),
-    timeout = 20, error_on_status = FALSE)
+    timeout = 20, error_on_status = FALSE,
+    env = c(DSHPC_TEST_RESOURCES = system.file(package = "dsHPC")))
   expect_equal(result$status, 0L, info = result$stderr)
 })
 
@@ -98,10 +99,10 @@ test_that("an analyst submits and observes all three fixed examples through DSI"
   skip_if_not_installed("dsHPCClient")
   python <- unname(Sys.which("python3"))
   skip_if(!nzchar(python), "Python is required for optional pipeline fixtures")
-  package_root <- normalizePath(test_path("..", ".."))
+  package_root <- system.file(package = "dsHPC")
   home <- setup_test_home()
   on.exit(cleanup_test_home(home), add = TRUE)
-  example <- file.path(package_root, "inst", "examples", "pipelines")
+  example <- system.file("examples", "pipelines", package = "dsHPC")
   lib <- withr::local_tempdir()
   withr::local_libpaths(c(lib, .libPaths()))
   for (package in c("dsPipelineExamples", "dsPipelineExamplesClient")) {
