@@ -140,7 +140,8 @@ def verify_signed(envelope, signer_public):
 def limits(policy):
     out = dict(max_files=128, max_input_bytes=256 * 1024 * 1024,
                max_output_bytes=256 * 1024 * 1024, lifetime_seconds=900,
-               max_pending_jobs=100, max_evidence_age=120)
+               max_pending_jobs=100, max_evidence_age=120, max_state_records=10000,
+               receipt_retention_seconds=86400)
     for key in out:
         if key in policy:
             value = policy[key]
@@ -148,8 +149,9 @@ def limits(policy):
             out[key] = value
     require(out["lifetime_seconds"] <= 86400 and out["max_evidence_age"] <= 600,
             "policy_lifetime")
-    require(out["max_files"] <= 10000 and out["max_pending_jobs"] <= 10000,
-            "policy_queue_limit")
+    require(out["max_files"] <= 10000 and out["max_pending_jobs"] <= 10000
+            and out["max_state_records"] <= 100000
+            and out["receipt_retention_seconds"] <= 30*86400, "policy_queue_limit")
     return out
 
 
@@ -543,11 +545,31 @@ class Broker:
           status TEXT NOT NULL, signing_public TEXT, evidence TEXT, receipt_hash TEXT,
           PRIMARY KEY(job,step,attempt))""")
         self.db.commit()
+        self.cleanup()
+
+    def cleanup(self, now=None):
+        """Retire expired envelopes and prune bounded tombstones after expiry.
+
+        Expired contexts can never release or register, even once their tombstone
+        has been pruned. SQLite may retain freed pages up to this bounded highwater.
+        """
+        now = int(time.time()) if now is None else now
+        cutoff = now - limits(self.policy)["receipt_retention_seconds"]
+        with self.db:
+            rows = self.db.execute("SELECT attempt_id,context FROM attempts").fetchall()
+            require(len(rows) <= limits(self.policy)["max_state_records"], "broker_state_limit")
+            for attempt_id, encoded in rows:
+                expiry = json_load(encoded)["expires_at"]
+                if expiry < cutoff:
+                    self.db.execute("DELETE FROM attempts WHERE attempt_id=?", (attempt_id,))
+                elif expiry <= now:
+                    self.db.execute("UPDATE attempts SET keys=? WHERE attempt_id=?", (b"", attempt_id))
 
     def close(self):
         self.db.close()
 
     def stage(self, context, private_request, sources, bundle_dir, controller_signer):
+        self.cleanup()
         validate_context(context)
         require(context["policy_digest"] == digest(self.policy), "broker_policy_changed")
         require(isinstance(sources, dict) and len(sources) <= limits(self.policy)["max_files"], "input_count")
@@ -582,6 +604,8 @@ class Broker:
                 pending = self.db.execute("SELECT context FROM attempts WHERE status != 'accepted'").fetchall()
                 count = sum(json_load(row[0])["expires_at"] > time.time() for row in pending)
                 require(count < limits(self.policy)["max_pending_jobs"], "broker_queue_limit")
+                records = self.db.execute("SELECT count(*) FROM attempts").fetchone()[0]
+                require(records < limits(self.policy)["max_state_records"], "broker_state_limit")
                 previous = self.db.execute("SELECT max(attempt) FROM attempts WHERE job=? AND step=?",
                                            (context["job_id"], context["step_index"])).fetchone()[0]
                 require(previous is None or context["attempt"] > previous, "attempt_not_monotonic")

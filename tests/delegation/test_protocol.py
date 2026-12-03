@@ -248,6 +248,16 @@ class ProtocolTests(unittest.TestCase):
             self.stage(other, self.root / "over-quota")
         self.assertFalse((self.root / "over-quota").exists())
 
+    def test_broker_expiry_retirement_and_retention_are_bounded(self):
+        self.stage()
+        expiry = self.context["expires_at"]
+        self.broker.cleanup(expiry)
+        self.assertEqual(self.broker.db.execute("SELECT length(keys) FROM attempts").fetchone()[0], 0)
+        self.broker.cleanup(expiry + d.limits(self.policy)["receipt_retention_seconds"] + 1)
+        self.assertEqual(self.broker.db.execute("SELECT count(*) FROM attempts").fetchone()[0], 0)
+        with self.assertRaises(d.Denied):
+            self.broker._record(self.context["attempt_id"])
+
     def test_private_key_permissions_and_json_duplicate_keys(self):
         path = self.root / "key.pem"
         d.write_private_key(path, self.site)
